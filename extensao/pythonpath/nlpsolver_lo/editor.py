@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Janela do modelo (Fase 3, parte 2): objetivo, celulas variaveis,
-restricoes e metodo, como a janela de parametros do Solver do Excel. Grava
+Janela do modelo: objetivo, celulas variaveis, restricoes, metodo e opcoes
+(botao Opcoes...), como a janela de parametros do Solver do Excel. Grava
 nos nomes ocultos da folha (modelo.gravar_texto), no formato que o Solver do
 Excel e o do LibreOffice tambem leem.
 
@@ -19,6 +19,7 @@ fecha e reabre o dialogo, entao o fim do menu nao e o fim da janela).
 
 import json
 import os
+import time
 import traceback
 
 import unohelper
@@ -33,7 +34,22 @@ ALTURA = 262
 
 RELACOES = ("<=", "=", ">=", "inteiro", "binário", "todos diferentes")  # 1..6
 METODOS = ("GRG Não Linear (SciPy SLSQP)", "LP Simplex (SciPy HiGHS)",
-           "Evolutivo (ainda não existe: usa o não linear)")  # 1..3
+           "Evolutivo (SciPy evolução diferencial)")  # 1..3
+
+# Janela de opcoes: (chave, rotulo, dica); None = titulo de grupo
+CAMPOS_OPCOES = (
+    (None, "Todos os métodos", None),
+    ("tempo_max", "Tempo máximo (segundos):", "Vazio: sem limite. A pausa (Parar) não conta."),
+    ("max_iter", "Iterações máximas:", "Vazio: sem limite. No Evolutivo, conta as gerações."),
+    ("tol_restricoes", "Precisão das restrições:",
+     "Quanto uma restrição pode passar do limite (relativo) e ainda contar como cumprida."),
+    (None, "Evolutivo", None),
+    ("populacao", "Tamanho da população:", "Pontos testados por geração (5 a 100.000)."),
+    ("semente", "Semente aleatória:", "0: um sorteio diferente a cada solve; outro número repete o solve."),
+    ("tempo_sem_melhora", "Tempo máximo sem melhora (s):",
+     "Para quando o melhor ponto não melhora por esse tempo. 0: não usa."),
+    ("convergencia", "Convergência:", "Para quando a população fica parecida (0 a 1)."),
+)
 
 TITULOS_SELECAO = {
     "e_obj": "Selecione a célula do objetivo",
@@ -125,7 +141,9 @@ class JanelaModelo(object):
         self.toolkit = ctx.ServiceManager.createInstanceWithContext("com.sun.star.awt.Toolkit", ctx)
         self.mt = M.ler_texto(doc)
         self.restricoes = list(self.mt.restricoes)
+        self.opcoes = dict(self.mt.opcoes)
         self.resultado = None  # "resolver", "gravar" ou "cancelar"
+        self.t_gravar = None
         self._acao = None
         self._foco = None
         self._ouvinte = None
@@ -204,8 +222,10 @@ class JanelaModelo(object):
                      Label="Tornar não negativas as variáveis sem limite inferior")
         y += 16
         self._rotulo("r_met", 8, y + 2, 72, "Método:")
-        self._modelo("ListBox", "l_met", xc, y, L - 8 - xc, 13, Dropdown=True,
+        self._modelo("ListBox", "l_met", xc, y, L - 8 - 50 - 4 - xc, 13, Dropdown=True,
                      StringItemList=METODOS, LineCount=3)
+        self._modelo("Button", "b_opc", L - 8 - 50, y, 50, 13, Label="Opções...",
+                     HelpText="Tempo máximo, iterações, precisão e opções do Evolutivo")
         y += 20
         self._modelo("FixedLine", "linha", 8, y, L - 16, 6)
         y += 9
@@ -224,6 +244,7 @@ class JanelaModelo(object):
         dlg.getControl("b_res").addActionListener(_Acao(lambda: self._concluir("resolver")))
         dlg.getControl("b_grv").addActionListener(_Acao(lambda: self._concluir("gravar")))
         dlg.getControl("b_can").addActionListener(_Acao(self._cancelar))
+        dlg.getControl("b_opc").addActionListener(_Acao(self._abrir_opcoes))
         dlg.getControl("l_restr").addItemListener(_Item(self._escolheu_restricao))
         dlg.getControl("l_rel").addItemListener(_Item(self._atualizar))
         for nome in ("o_max", "o_min", "o_val"):
@@ -297,6 +318,7 @@ class JanelaModelo(object):
         pos = self.dlg.getControl("l_met").getSelectedItemPos()
         mt.motor = pos + 1 if pos >= 0 else 1
         mt.restricoes = list(self.restricoes)
+        mt.opcoes = dict(self.opcoes)
         return mt
 
     def _aviso(self, texto, titulo="Solver NLP: modelo"):
@@ -381,7 +403,9 @@ class JanelaModelo(object):
             return
         if self._pendente() and not self._avisar_pendente():
             return
+        t = time.perf_counter()
         M.gravar_texto(self.doc, novo)
+        self.t_gravar = time.perf_counter() - t
         self.mt = novo
         self._acao = como
         self.dlg.endExecute()
@@ -414,9 +438,21 @@ class JanelaModelo(object):
         self._acao = "cancelar"
         self.dlg.endExecute()
 
+    def _abrir_opcoes(self, teste=None):
+        novas = JanelaOpcoes(self.ctx, self.toolkit, self.dlg.getPeer(), self.opcoes).executar(teste)
+        if novas is not None:
+            self.opcoes = novas
+
     # -- execucao ----------------------------------------------------------------------
     def abrir(self):
         _ABERTAS.add(self)
+        try:
+            # O Python externo vai abrindo enquanto o usuario define o modelo:
+            # quando ele clicar em Resolver, ja esta pronto.
+            from .canal import preparar_canal
+            preparar_canal()
+        except Exception:
+            traceback.print_exc()
         self._ciclo()
 
     def _ciclo(self):
@@ -518,6 +554,132 @@ class JanelaModelo(object):
             elif tipo == "selecionar":
                 self._selecionar(passo[1])
                 return
+            elif tipo == "opcoes":
+                # ["opcoes", {"tempo_max": "20", ...}, "ok" | "cancelar" | "padroes"]
+                self._abrir_opcoes(passo[1:])
             elif tipo == "pausa":
                 return  # o resto continua na proxima vez que a janela abrir
             self._atualizar()
+
+
+class JanelaOpcoes(object):
+    """Opcoes do solve (as do Solver do Excel). executar() devolve as opcoes
+    (chave -> texto, ou bool para polir) ou None se cancelou."""
+
+    LARGURA = 250
+
+    def __init__(self, ctx, toolkit, pai, opcoes):
+        self.ctx = ctx
+        self.toolkit = toolkit
+        self.pai = pai
+        self.opcoes = dict(opcoes)
+        self.resultado = None
+        self._criar()
+
+    def _modelo(self, tipo, nome, x, y, w, h, **props):
+        m = self.dm.createInstance("com.sun.star.awt.UnoControl%sModel" % tipo)
+        m.Name = nome
+        m.PositionX, m.PositionY, m.Width, m.Height = x, y, w, h
+        for k, v in props.items():
+            setattr(m, k, v)
+        self.dm.insertByName(nome, m)
+        return m
+
+    def _criar(self):
+        smgr = self.ctx.ServiceManager
+        dm = smgr.createInstanceWithContext("com.sun.star.awt.UnoControlDialogModel", self.ctx)
+        self.dm = dm
+        L = self.LARGURA
+        dm.Title = "Solver NLP: opções"
+        dm.Moveable = True
+        y = 6
+        for chave, rotulo, dica in CAMPOS_OPCOES:
+            if chave is None:
+                self._modelo("FixedLine", "g_%d" % y, 6, y, L - 12, 10, Label=rotulo)
+                y += 13
+                continue
+            self._modelo("FixedText", "r_" + chave, 14, y + 2, 140, 10, Label=rotulo, HelpText=dica)
+            self._modelo("Edit", "e_" + chave, 156, y, L - 8 - 156, 13, HelpText=dica,
+                         Text=str(self.opcoes.get(chave, "")))
+            y += 16
+        self._modelo("CheckBox", "c_polir", 14, y + 1, L - 22, 10,
+                     Label="Polir no fim com o GRG (SLSQP), com as inteiras fixas",
+                     HelpText="Depois da busca evolutiva, refina o melhor ponto com o método não linear.",
+                     State=1 if self.opcoes.get("polir", True) else 0)
+        y += 16
+        self._modelo("FixedText", "nota", 8, y, L - 16, 20, MultiLine=True,
+                     Label="Tempo e iterações vazios: sem limite. Passe o mouse sobre cada opção "
+                           "para ver o que ela faz.")
+        y += 24
+        self._modelo("FixedLine", "linha", 6, y, L - 12, 6)
+        y += 9
+        self._modelo("Button", "b_pad", 8, y, 54, 15, Label="Padrões")
+        self._modelo("Button", "b_ok", L - 8 - 54 - 4 - 44, y, 44, 15, Label="OK", DefaultButton=True)
+        self._modelo("Button", "b_can", L - 8 - 54, y, 54, 15, Label="Cancelar")
+        dm.Width, dm.Height = L, y + 15 + 8
+        dlg = smgr.createInstanceWithContext("com.sun.star.awt.UnoControlDialog", self.ctx)
+        dlg.setModel(dm)
+        dlg.getControl("b_pad").addActionListener(_Acao(self._padroes))
+        dlg.getControl("b_ok").addActionListener(_Acao(self._ok))
+        dlg.getControl("b_can").addActionListener(_Acao(self._cancelar))
+        dlg.createPeer(self.toolkit, self.pai)
+        self.dlg = dlg
+
+    def _coletar(self):
+        op = dict(self.opcoes)
+        for chave, _, _ in CAMPOS_OPCOES:
+            if chave is not None:
+                op[chave] = self.dm.getByName("e_" + chave).Text.strip()
+        op["polir"] = self.dm.getByName("c_polir").State == 1
+        return op
+
+    def _padroes(self):
+        for chave, valor in M.opcoes_padrao().items():
+            if chave == "polir":
+                self.dm.getByName("c_polir").State = 1 if valor else 0
+            else:
+                self.dm.getByName("e_" + chave).Text = valor
+
+    def _ok(self):
+        op = self._coletar()
+        _, erros = M.conferir_opcoes(op)
+        if erros:
+            try:
+                from com.sun.star.awt.MessageBoxType import WARNINGBOX
+                caixa = self.toolkit.createMessageBox(self.dlg.getPeer(), WARNINGBOX, 1,
+                                                      "Solver NLP: opções", "\n".join(erros))
+                caixa.execute()
+                caixa.dispose()
+            except Exception:
+                traceback.print_exc()
+            return
+        self.resultado = op
+        self.dlg.endExecute()
+
+    def _cancelar(self):
+        self.resultado = None
+        self.dlg.endExecute()
+
+    def executar(self, teste=None):
+        if teste:
+            # Testes: preenche os campos e "clica" sem mostrar a janela.
+            valores = teste[0] if teste else {}
+            for chave, valor in (valores or {}).items():
+                if chave == "polir":
+                    self.dm.getByName("c_polir").State = 1 if valor else 0
+                else:
+                    self.dm.getByName("e_" + chave).Text = str(valor)
+            botao = teste[1] if len(teste) > 1 else "ok"
+            if botao == "padroes":
+                self._padroes()
+                botao = "ok"
+            if botao == "ok":
+                op = self._coletar()
+                self.resultado = op if not M.conferir_opcoes(op)[1] else None
+        else:
+            self.dlg.execute()
+        try:
+            self.dlg.dispose()
+        except Exception:
+            pass
+        return self.resultado

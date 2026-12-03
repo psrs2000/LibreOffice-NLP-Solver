@@ -196,11 +196,40 @@ class Canal(object):
 # Processo e comando guardados entre solves (o modulo fica carregado no LibreOffice).
 _canal_vivo = None
 _comando_ok = None
+_canal_preparando = None  # (comando, Canal) aberto antes, ainda sem esperar o "ola"
 
 
 def canal_aberto():
     """Ha um processo externo vivo, pronto para reaproveitar?"""
     return _canal_vivo is not None and _canal_vivo.vivo()
+
+
+def canal_preparando():
+    """Ha um Python externo abrindo (preparar_canal), ainda sem uso?"""
+    return _canal_preparando is not None
+
+
+def _candidatos_em_ordem():
+    candidatos = candidatos_python()
+    if _comando_ok in candidatos:
+        candidatos.remove(_comando_ok)
+        candidatos.insert(0, _comando_ok)
+    return candidatos
+
+
+def preparar_canal():
+    """Abre o Python externo sem esperar por ele (o import do SciPy leva
+    ~0,7 s). Chamado quando a janela do modelo abre e no comeco do solve:
+    quando o solve precisar do canal, ele ja deve estar pronto."""
+    global _canal_preparando
+    if canal_aberto() or _canal_preparando is not None:
+        return
+    try:
+        candidatos = _candidatos_em_ordem()
+        if candidatos:
+            _canal_preparando = (candidatos[0], Canal(candidatos[0]))
+    except Exception:
+        _canal_preparando = None
 
 
 def _esperar_ola(canal, timeout, pulso):
@@ -221,19 +250,26 @@ def obter_canal(timeout_partida=120.0, pulso=None):
 
     pulso, se dado, e chamado enquanto espera o Python abrir (para a janela
     continuar respondendo)."""
-    global _canal_vivo, _comando_ok
+    global _canal_vivo, _comando_ok, _canal_preparando
     if _canal_vivo is not None and _canal_vivo.vivo():
         return _canal_vivo
     _canal_vivo = None
     tentativas = []
-    candidatos = candidatos_python()
-    if _comando_ok in candidatos:
-        candidatos.remove(_comando_ok)
-        candidatos.insert(0, _comando_ok)
+    candidatos = _candidatos_em_ordem()
+    preparado = None
+    if _canal_preparando is not None:
+        preparado, _canal_preparando = _canal_preparando, None
+        if preparado[0] in candidatos:
+            candidatos.remove(preparado[0])
+        candidatos.insert(0, preparado[0])
     for cmd in candidatos:
         canal = None
         try:
-            canal = Canal(cmd)
+            if preparado is not None and preparado[0] == cmd:
+                canal = preparado[1]
+                preparado = None
+            else:
+                canal = Canal(cmd)
             ola = _esperar_ola(canal, timeout_partida, pulso)
         except Exception as e:
             tentativas.append("%s: %s" % (" ".join(cmd), e))

@@ -23,6 +23,7 @@ caminho para testar pela linha de comando.
 
 import json
 import os
+import time
 import traceback
 
 import uno
@@ -81,19 +82,38 @@ def _abrir_texto(ctx, caminho):
         pass
 
 
-def resolver_interativo(ctx, doc):
-    """Menu "Resolver o modelo salvo": janela com progresso, Parar e a
-    escolha final entre manter a solucao e restaurar os valores originais."""
+def resolver_interativo(ctx, doc, extra=None):
+    """Menu "Resolver o modelo salvo": janela com progresso, Parar (pausa,
+    com Continuar) e a escolha final entre manter a solucao, restaurar os
+    valores originais ou continuar a partir do ponto encontrado."""
     from nlpsolver_lo import sessao
+    from nlpsolver_lo.canal import preparar_canal
     from nlpsolver_lo.janela import JanelaSolve
     if not _e_planilha(doc):
         _mensagem(ctx, doc, TITULO, "Abra uma planilha do Calc com um modelo do Solver salvo.", "warningbox")
         return
+    t0 = time.perf_counter()
+    preparar_canal()  # o Python externo abre enquanto a janela se monta
     nome = _nome_doc(doc)
-    solve = sessao.Solve(doc, {"manter": "perguntar"})
-    janela = JanelaSolve(ctx, doc, os.path.basename(nome))
-    escolha = janela.executar(solve)
-    r = solve.r
+    original = None
+    rodada = 0
+    while True:
+        solve = sessao.Solve(doc, {"manter": "perguntar"}, original=original)
+        janela = JanelaSolve(ctx, doc, os.path.basename(nome), rodada=rodada)
+        escolha = janela.executar(solve)
+        r = solve.r
+        if rodada:
+            r["rodada"] = rodada + 1
+        elif janela.t_inicio is not None:
+            r["t_ate_janela"] = janela.t_inicio - t0
+        r.update(extra or {})
+        if escolha == "continuar" and r.get("mantida") and solve.av is not None and not janela.erro:
+            # Fica com o ponto na planilha e resolve de novo a partir dele;
+            # Restaurar, depois, ainda volta aos valores de antes do primeiro.
+            original = solve.av.original()
+            rodada += 1
+            continue
+        break
     if r.get("mantida"):
         # So "Manter a solucao" fica com o ponto; qualquer outro fim restaura.
         solve.decidir(escolha == "manter")
@@ -114,7 +134,9 @@ def definir_interativo(ctx, doc):
     if not _e_planilha(doc):
         _mensagem(ctx, doc, TITULO, "Abra uma planilha do Calc.", "warningbox")
         return
-    JanelaModelo(ctx, doc, ao_resolver=lambda: resolver_interativo(ctx, doc)).abrir()
+    janela = JanelaModelo(ctx, doc, ao_resolver=lambda: resolver_interativo(
+        ctx, doc, extra={"t_gravar": janela.t_gravar}))
+    janela.abrir()
 
 
 def mostrar_modelo(ctx, doc):

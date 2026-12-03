@@ -20,6 +20,11 @@ os atalhos internos. Tambem ha --arrastar SEGUNDOS:X1,Y1,X2,Y2, --digitar
 SEGUNDOS:TEXTO e --tecla SEGUNDOS:TECLA. Sem gerenciador de janelas, o
 dialogo fica no canto superior esquerdo da tela.
 
+Com --parar-apos N a janela pausa depois de N s; --janela '{"pausa_escolha":
+"continuar", "pausa_esperar": 3}' escolhe Continuar na pausa (o padrao e
+Encerrar). Na tela de resultado, --escolha continuar resolve de novo a partir
+do ponto achado (com listas em --janela, um valor por rodada).
+
 Com --acao definir, abre a janela do modelo ("Definir o modelo..."); os
 passos internos vao em --editor JSON (ver nlpsolver_lo/editor.py). No fim
 mostra o modelo gravado e, se houve solve, o relatorio.
@@ -105,7 +110,7 @@ def fotografar(display, pasta, parar, intervalo):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("planilha")
-    ap.add_argument("--escolha", choices=("manter", "restaurar", "fechar"),
+    ap.add_argument("--escolha", choices=("manter", "restaurar", "continuar", "fechar"),
                     help="botao final escolhido pelo atalho interno (sem --clique, padrao: manter)")
     ap.add_argument("--acao", choices=("resolver", "definir"), default="resolver",
                     help="item do menu: resolver (padrao) ou definir o modelo")
@@ -118,6 +123,9 @@ def main():
     ap.add_argument("--tecla", action="append", default=[], metavar="SEGUNDOS:TECLA",
                     help="tecla para o xdotool (ex.: Return, Tab, ctrl+a)")
     ap.add_argument("--parar-apos", type=float, help="clicar em Parar depois de N segundos")
+    ap.add_argument("--janela", metavar="JSON",
+                    help='mais opcoes de teste da janela do solve, ex.: \'{"pausa_escolha": "continuar", '
+                         '"escolha": ["continuar", "manter"]}\' (listas: uma por rodada)')
     ap.add_argument("--esperar", type=float, default=2.0, help="segundos na tela de resultado")
     ap.add_argument("--fotos", help="pasta para as fotos da tela")
     ap.add_argument("--intervalo", type=float, default=1.0, help="segundos entre fotos")
@@ -136,6 +144,8 @@ def main():
         teste["escolha"] = args.escolha or "manter"
     if args.parar_apos is not None:
         teste["parar_apos"] = args.parar_apos
+    if args.janela:
+        teste.update(json.loads(args.janela))
     acoes = []  # (segundos, argumentos do xdotool)
     for c in args.clique:
         seg, xy = c.split(":", 1)

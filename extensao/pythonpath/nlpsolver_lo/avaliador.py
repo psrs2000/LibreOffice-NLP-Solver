@@ -66,11 +66,18 @@ class Avaliador(object):
         self.pulso = None
 
     # -- ciclo de vida ----------------------------------------------------------
-    def iniciar(self):
+    def iniciar(self, original=None):
+        """original: (valores, modificado) de um solve anterior, quando este
+        continua aquele (Restaurar volta ao comeco do primeiro)."""
         doc = self.doc
         self._auto_original = doc.isAutomaticCalculationEnabled()
         self._modificado_original = doc.isModified()
         self._x_original = list(self.m.x0)
+        self._vazias = list(self.m.vazias)
+        if original is not None and len(original[0]) == len(self._x_original):
+            self._x_original = list(original[0])
+            self._modificado_original = original[1]
+            self._vazias = list(original[2])
         doc.enableAutomaticCalculation(True)
         doc.lockControllers()
         doc.addActionLock()
@@ -103,6 +110,38 @@ class Avaliador(object):
                 pass
             self._ativo = False
 
+    def pausar(self, x_mostrar=None):
+        """Pausa (o usuario clicou em Parar e pode continuar depois): escreve
+        x_mostrar (o melhor ponto ate agora) e libera a tela e os graficos.
+        Devolve o estado das celulas para retomar()."""
+        salvo = list(self._x) if self._x is not None else None
+        doc = self.doc
+        if x_mostrar is not None and len(x_mostrar) == self.m.n:
+            self._escrever(x_mostrar)
+        destravar_graficos(getattr(self, "_graficos", []))
+        self._graficos = []
+        try:
+            doc.removeActionLock()
+            doc.unlockControllers()
+        except Exception:
+            pass
+        return salvo
+
+    def retomar(self, salvo):
+        """Volta do pausar(): trava de novo e deixa as celulas exatamente como
+        estavam (o solve pode estar no meio de um gradiente)."""
+        doc = self.doc
+        doc.lockControllers()
+        doc.addActionLock()
+        self._graficos = travar_graficos(doc)
+        if salvo is not None:
+            self._escrever(salvo)
+
+    def original(self):
+        """Valores originais e o estado 'modificado', para um solve seguinte
+        (Continuar) poder restaurar ate o comeco."""
+        return list(self._x_original), self._modificado_original, list(self._vazias)
+
     def restaurar_depois(self):
         """Volta aos valores originais depois de finalizar (o usuario escolheu restaurar)."""
         doc = self.doc
@@ -114,7 +153,7 @@ class Avaliador(object):
 
     def restaurar(self):
         self._escrever(self._x_original)
-        for k in self.m.vazias:
+        for k in getattr(self, "_vazias", self.m.vazias):
             try:
                 self.m.variaveis.celula(k).clearContents(CLEAR_VALOR_TEXTO)
             except Exception:
@@ -152,6 +191,21 @@ class Avaliador(object):
         self.n_aval += 1
         self.t_planilha += time.perf_counter() - t
         return y
+
+    def avals(self, xs):
+        """Varios pontos (uma geracao do evolutivo); entre um e outro deixa a
+        janela respirar (pulso), como no gradiente."""
+        pulso = self.pulso
+        ys = []
+        for x in xs:
+            if pulso is not None and ys:
+                tp = time.perf_counter()
+                parar = pulso()
+                self.t_pulso += time.perf_counter() - tp
+                if parar:
+                    raise Interrompido()
+            ys.append(self.aval(x))
+        return ys
 
     def grad(self, x, h):
         """y em x e as derivadas dy/dx_j = (y(x + h_j e_j) - y(x)) / h_j."""

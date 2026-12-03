@@ -28,6 +28,21 @@ SENTIDOS = {1: "max", 2: "min", 3: "valor"}
 
 FLAG_FORMULA = 16  # com.sun.star.sheet.CellFlags.FORMULA
 
+# Opcoes do solve, guardadas com os nomes do Solver do Excel (o do
+# LibreOffice usa alguns dos mesmos): nome -> (chave para o solver, tipo,
+# valor padrao, minimo, maximo). Vazio ou >= SEM_LIMITE = sem limite.
+SEM_LIMITE = 2147483647
+OPCOES = (
+    ("solver_tim", "tempo_max", float, None, 0.0, 1e9),
+    ("solver_itr", "max_iter", int, None, 1, 1e9),
+    ("solver_pre", "tol_restricoes", float, 1e-6, 1e-12, 0.1),
+    ("solver_ssz", "populacao", int, 100, 5, 100000),
+    ("solver_rsd", "semente", int, 0, 0, 1e9),
+    ("solver_mni", "tempo_sem_melhora", float, 30.0, 0.0, 1e9),
+    ("solver_cvg", "convergencia", float, 1e-4, 0.0, 1.0),
+    ("solver_nlp_pol", "polir", bool, True, None, None),
+)
+
 
 class ErroModelo(Exception):
     """Problema no modelo salvo, com mensagem para o usuario."""
@@ -303,6 +318,7 @@ def ler_modelo(doc):
     if m.objetivo is None:
         m.sentido = "nenhum"
     m.motor = inteiro("solver_eng", 1)
+    m.opcoes = _opcoes(texto)
     m.nao_negativo = inteiro("solver_neg", 1) == 1
     m.linear = inteiro("solver_lin", 2) == 1 or m.motor == 2
     m.avisos = []
@@ -344,6 +360,25 @@ def ler_modelo(doc):
 
     _montar(m)
     return m
+
+
+def _opcoes(texto):
+    """Opcoes do solve gravadas na planilha (so as que valem)."""
+    op = {}
+    for nome, chave, tipo, padrao, minimo, maximo in OPCOES:
+        v = _numero(texto(nome))
+        if v is None:
+            continue
+        if tipo is bool:
+            if v in (1, 2):
+                op[chave] = v == 1
+            continue
+        if v >= SEM_LIMITE or not (minimo <= v <= maximo):
+            continue
+        if chave in ("tempo_max", "semente") and v == 0:
+            continue
+        op[chave] = tipo(v)
+    return op
 
 
 def _montar(m):
@@ -476,12 +511,33 @@ class ModeloTexto(object):
         self.motor = 1
         self.motor_lido = None
         self.existia = False
+        self.opcoes = opcoes_padrao()
 
     def copia(self):
         c = ModeloTexto(self.folha)
         c.__dict__.update(self.__dict__)
         c.restricoes = list(self.restricoes)
+        c.opcoes = dict(self.opcoes)
         return c
+
+
+def mostrar_numero(v):
+    """Numero para um campo da janela (virgula decimal)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return v
+    if float(v) == int(v) and abs(v) < 1e15:
+        return str(int(v))
+    if 1e-12 <= abs(v) < 1:
+        return ("%.12f" % v).rstrip("0").replace(".", ",")
+    return ("%.10g" % v).replace(".", ",")
+
+
+def opcoes_padrao():
+    """Opcoes como texto para a janela (chave -> texto, ou bool)."""
+    return {chave: (padrao if tipo is bool else mostrar_numero(padrao))
+            for _, chave, tipo, padrao, _, _ in OPCOES}
 
 
 def _folha_para_editar(doc):
@@ -529,6 +585,7 @@ def ler_texto(doc):
     if mt.motor == 1 and inteiro("solver_lin", 2) == 1:
         mt.motor = 2
     mt.motor_lido = mt.motor
+    mt.opcoes.update({k: (v if isinstance(v, bool) else mostrar_numero(v)) for k, v in _opcoes(texto).items()})
     for i in range(1, inteiro("solver_num", 0) + 1):
         rel = inteiro("solver_rel%d" % i, 1)
         rhs = "" if rel in (4, 5, 6) else (texto("solver_rhs%d" % i) or "")
@@ -624,7 +681,42 @@ def conferir_texto(doc, mt):
                          % (i, cl.n, cr.n))
         novas.append((nl, rel, nr))
     novo.restricoes = novas
+    novo.opcoes, erros_op = conferir_opcoes(mt.opcoes)
+    erros.extend(erros_op)
     return novo, erros
+
+
+NOMES_OPCOES = {
+    "tempo_max": "Tempo máximo", "max_iter": "Iterações máximas", "tol_restricoes": "Precisão das restrições",
+    "populacao": "Tamanho da população", "semente": "Semente aleatória",
+    "tempo_sem_melhora": "Tempo máximo sem melhora", "convergencia": "Convergência",
+}
+
+
+def conferir_opcoes(opcoes):
+    """Confere as opcoes digitadas; devolve (opcoes normalizadas, erros).
+    Normalizadas: numero como texto com ponto decimal, "" para sem limite."""
+    novas, erros = {}, []
+    for _, chave, tipo, padrao, minimo, maximo in OPCOES:
+        v = opcoes.get(chave, padrao)
+        if tipo is bool:
+            novas[chave] = bool(v)
+            continue
+        texto = ("" if v is None else str(v)).strip()
+        if not texto:
+            if chave in ("tempo_max", "max_iter"):
+                novas[chave] = ""
+                continue
+            texto = repr(padrao)
+        n = _numero(texto)
+        if n is None or not (minimo <= n <= maximo) or (tipo is int and n != int(n)):
+            erros.append("%s: digite %s entre %s e %s." % (
+                NOMES_OPCOES[chave], "um número inteiro" if tipo is int else "um número",
+                mostrar_numero(minimo), mostrar_numero(maximo)))
+            novas[chave] = texto
+            continue
+        novas[chave] = str(int(n)) if tipo is int or n == int(n) else repr(n)
+    return novas, erros
 
 
 def gravar_texto(doc, mt):
@@ -669,6 +761,14 @@ def gravar_texto(doc, mt):
         # O Solver do LibreOffice guarda tambem o nome do seu motor; se o
         # metodo mudou aqui, sem isso ele continuaria mostrando o antigo.
         tirar("solver_lo_eng")
+    for nome, chave, tipo, padrao, _, _ in OPCOES:
+        v = mt.opcoes.get(chave, padrao)
+        if tipo is bool:
+            por(nome, "1" if v else "2")
+        elif v in ("", None):
+            por(nome, str(SEM_LIMITE))  # como o Excel grava "sem limite"
+        else:
+            por(nome, str(v))
     por("solver_num", str(len(mt.restricoes)))
     for i, (lhs, rel, rhs) in enumerate(mt.restricoes, 1):
         por("solver_lhs%d" % i, lhs)

@@ -37,8 +37,18 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   ou células) e clique em **Adicionar**. Clicar numa linha da lista põe essa
   restrição nos campos, para **Alterar** ou **Excluir**.
 * **Tornar não negativas as variáveis sem limite inferior**: como no Excel.
-* **Método**: GRG Não Linear (SLSQP) ou LP Simplex (HiGHS). O evolutivo
-  ainda não existe; escolhido, o solve usa o não linear.
+* **Método**: GRG Não Linear (SLSQP), LP Simplex (HiGHS) ou Evolutivo
+  (evolução diferencial do SciPy; veja "Como resolve").
+* **Opções...**: as opções do Solver do Excel, gravadas com os mesmos nomes:
+  * tempo máximo (segundos) e iterações máximas (vazio = sem limite; no
+    Evolutivo as iterações são as gerações). A pausa não conta no tempo;
+  * precisão das restrições (padrão 0,000001);
+  * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
+    sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
+    convergência (0,0001) e "polir no fim com o GRG".
+
+  Passe o mouse sobre cada opção para ver o que ela faz. **Padrões** volta
+  aos valores padrão.
 * Os botões **...** servem para escolher as células com o mouse. A janela
   some, você seleciona as células na planilha e, ao soltar o botão do
   mouse, ela volta com a referência no campo. Também dá para digitar
@@ -59,8 +69,13 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   tempo. A planilha atrás dela fica congelada de propósito, porque assim o
   solve é bem mais rápido. Os gráficos também ficam congelados e só são
   redesenhados no fim (não precisa tirá-los da planilha).
-* **Parar** interrompe o solve no meio (até no meio de um gradiente) e fica
-  com o último ponto que o método aceitou.
+* **Parar** pausa o solve (até no meio de um gradiente). A planilha e os
+  gráficos passam a mostrar o último ponto que o método aceitou e a janela
+  oferece:
+  * **Continuar**: o solve segue exatamente de onde parou, sem perder nada
+    do que o método já tinha aprendido (no GRG, a aproximação da curvatura;
+    no Evolutivo, a população). O tempo parado não conta no tempo máximo;
+  * **Encerrar**: termina o solve com esse ponto e vai para a tela do fim.
 * **No fim**, a planilha passa a mostrar o ponto encontrado e a janela
   mostra o resumo. Você escolhe:
   * **Manter a solução**: os valores ficam na planilha;
@@ -68,6 +83,11 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
 
   O botão já selecionado é o recomendado. É "Manter" quando o ponto cumpre
   as restrições e não piora o objetivo; nos outros casos é "Restaurar".
+
+  Se o solve não terminou (encerrado na pausa, tempo ou iterações
+  esgotados), aparece também **Continuar**: resolve de novo a partir do
+  ponto encontrado. "Restaurar", depois, ainda volta aos valores de antes do
+  primeiro solve.
 * **Se não houver ponto para mostrar** (modelo com erro, Python não
   encontrado, problema inviável), a janela explica o motivo e só tem
   **Fechar**. Nesse caso a planilha não muda.
@@ -95,12 +115,27 @@ python.org e do Anaconda/Miniconda.
   convergir, tenta com o objetivo cru e fica com o melhor ponto viável. No
   fim, variáveis que ficaram a 1e-9 de um limite (restos como 3e-21) são
   encostadas no limite, se isso não piorar nada.
+* **Evolutivo**: evolução diferencial (`scipy.optimize.differential_evolution`)
+  para modelos não suaves (SE, PROCV, ARRED...) ou com variáveis inteiras e
+  binárias num modelo não linear. Precisa de limites inferior e superior em
+  todas as variáveis (restrições como `B1:B10 <= 100`). A população
+  inicial inclui os valores atuais da planilha. As restrições entram como
+  restrições do próprio método (pontos viáveis vêm antes). Para pelo tempo
+  máximo, pelas gerações, pela convergência ou quando o melhor ponto não
+  melhora pelo "tempo máximo sem melhora". No fim, se "polir" estiver
+  marcado, o GRG (SLSQP) refina o melhor ponto com as inteiras fixas.
 * **No fim**, a extensão confere a solução na própria planilha (restrições,
-  limites e inteiros, tolerância relativa 1e-6). É essa conferência que
-  define o botão recomendado.
+  limites e inteiros, tolerância relativa 1e-6, ou a precisão das opções).
+  É essa conferência que define o botão recomendado.
+* **Abrir o Python externo** (carregar o SciPy) leva de 0,5 s a alguns
+  segundos na primeira vez, mais no Windows logo depois de ligar o
+  computador (o antivírus confere cada arquivo do SciPy). Por isso o
+  Python começa a abrir assim que a janela do modelo aparece, enquanto você
+  define o modelo, e fica aberto para os solves seguintes. O relatório
+  mostra separados o tempo para ler o modelo e o tempo para abrir o Python
+  (e se ele já estava aberto).
 
-Ainda não tem: "todos diferentes", variáveis inteiras no não linear e o
-método evolutivo.
+Ainda não tem: "todos diferentes".
 
 ## Estrutura
 
@@ -114,8 +149,8 @@ extensao/
     avaliador.py             a planilha como função y = F(x), com gradiente
     canal.py                 acha o Python externo e conversa com ele
     sessao.py                um solve completo, conferência e relatório
-    janela.py                a janela do solve (progresso, Parar, manter/restaurar)
-    editor.py                a janela do modelo (objetivo, variáveis, restrições, método)
+    janela.py                a janela do solve (progresso, pausa, manter/restaurar/continuar)
+    editor.py                a janela do modelo e a das opções
   externo/nlpsolver_scipy.py roda no Python do usuário, com NumPy e SciPy
 ```
 
@@ -129,8 +164,9 @@ Uma mensagem JSON por linha, por stdin/stdout do programa externo:
 | extensão | `{"cmd":"resolver","modelo":{…},"opcoes":{…}}` | — |
 | externo | `{"cmd":"aval","x":[…]}` | `{"ok":true,"y":[…]}` |
 | externo | `{"cmd":"grad","x":[…],"h":[…]}` | `{"ok":true,"y":[…],"dy":[[…],…]}` |
-| externo | `{"cmd":"progresso","iter":k,"f":…}` | `{"ok":true,"parar":false}` |
-| — | depois do **Parar**, o próximo pedido de qualquer tipo | `{"ok":false,"parar":true}` (uma vez só) |
+| externo | `{"cmd":"progresso","iter":k,"f":…,"x":[…]}` | `{"ok":true,"parar":false}` |
+| — | depois do **Encerrar**, o próximo pedido de qualquer tipo | `{"ok":false,"parar":true}` (uma vez só) |
+| — | depois de uma pausa (**Parar** e **Continuar**), a resposta seguinte | traz também `"pausado": segundos`, que o externo desconta do tempo máximo |
 | externo | `{"cmd":"fim","status":…,"x":[…],…}` | `{"ok":true}` |
 | extensão | `{"cmd":"sair"}` | — |
 
@@ -168,9 +204,11 @@ várias vezes mais lento.
 * `python testes/test_externo.py`: o programa externo e o protocolo contra
   uma "planilha falsa" em Python, sem LibreOffice (LP, inteiro, inviável,
   ilimitado, Rosenbrock com restrição, razão com soma 1, valor desejado,
-  modelo dito linear que não é, célula com erro, e o Parar: entre
+  modelo dito linear que não é, célula com erro, o Parar: entre
   iterações, no meio do gradiente, no linear, por tempo máximo e com o
-  externo mudo). 20 testes.
+  externo mudo; a pausa fora do tempo máximo; e o Evolutivo: função com
+  degraus, inteiras num modelo não linear, igualdade com polimento, falta
+  de limites, Parar). 27 testes.
 * `python3 ferramentas/rodar_headless.py planilha.ods`: resolve dentro de
   um LibreOffice invisível, com o mesmo código da extensão, e grava o
   relatório ao lado da planilha (ou em `--saida`). Opções: `--metodo`,
@@ -181,8 +219,9 @@ várias vezes mais lento.
   LibreOffice visível numa tela virtual (Xvfb), dispara o menu, tira fotos
   da tela e mexe nas janelas, de verdade com o mouse e o teclado
   (`--clique SEGUNDOS:X,Y`, `--arrastar`, `--digitar`, `--tecla`, precisa
-  do `xdotool`) ou por atalhos internos (`--parar-apos`, `--escolha`, e
-  `--editor` com os passos da janela do modelo). `--acao definir` abre a
+  do `xdotool`) ou por atalhos internos (`--parar-apos`, `--escolha`,
+  `--janela` com a escolha na pausa e por rodada, e `--editor` com os passos
+  da janela do modelo, inclusive as opções). `--acao definir` abre a
   janela do modelo; `--servico` usa a extensão instalada em vez da cópia
   das macros; `--depois .uno:SolverDialog` abre no fim o Solver do próprio
   LibreOffice (para conferir se ele lê o modelo gravado). Com `--ver
@@ -203,6 +242,9 @@ várias vezes mais lento.
 | Carteira | Windows 11, com a janela e **os gráficos** (0.3.1), outro ponto inicial | SLSQP com `asinh` | 74 | 14.478 | **75 s** (72 s de planilha) | **8191,46**, mantida; janela: 663 atualizações, 0,37 s no total |
 | Ração | Windows 11, modelo montado na **janela do modelo** (0.4.0), método GRG | SLSQP com `asinh` | 12 | 148 | 0,8 s (0,7 s é abrir o Python) | **1,487816**, restrições OK |
 | Carteira | Windows 11, pela **janela do modelo** (0.4.0), partindo de 3937,92 | SLSQP com `asinh` | 61 | 11.904 | **65 s** (56 s de planilha) | **8191,46**, mantida |
+| Carteira | Linux, com a janela, **0.4.0 × 0.5.0** na mesma máquina, sem pausa | SLSQP com `asinh` | 61 | 11.912 | 0.4.0: 61,1 s e 60,9 s; 0.5.0: 61,4 s | **8191,46** nas duas: a 0.5.0 não ficou mais lenta |
+| Carteira | Linux, 0.5.0, **pausa** aos 6 s e **Continuar** | SLSQP com `asinh` | 61 | 11.912 | 67 s (fora os 4 s de pausa) | **8191,46**: a pausa não muda o caminho do método |
+| Ração | Linux, 0.5.0, **Evolutivo** (população 100, semente 7, tempo máximo 30 s) | evolução diferencial + SLSQP | 850 gerações + 17 | 94.165 | 24 s | **1,4878155** (o LP dá 1,487816) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

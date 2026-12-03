@@ -35,6 +35,9 @@ class PlanilhaFalsa(object):
         self.n_aval += 1
         return list(self.F([float(v) for v in x]))
 
+    def avals(self, xs):
+        return [self.aval(x) for x in xs]
+
     def grad(self, x, h):
         x = [float(v) for v in x]
         y0 = self.aval(x)
@@ -75,7 +78,7 @@ class PlanilhaQueInterrompe(PlanilhaFalsa):
         return PlanilhaFalsa.grad(self, x, h)
 
 
-def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None):
+def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None, pausado=None):
     canal = Canal([sys.executable])
     try:
         ola = canal.receber(timeout=120)
@@ -84,7 +87,8 @@ def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None):
         progresso = []
         fim = servir(canal, avaliador or PlanilhaFalsa(F),
                      progresso=lambda msg: progresso.append(msg) and False,
-                     timeout=300, pulso=(lambda: None) if deve_parar else None, deve_parar=deve_parar)
+                     timeout=300, pulso=(lambda: None) if deve_parar else None, deve_parar=deve_parar,
+                     pausado=pausado)
         fim["_progresso"] = progresso
         return fim
     finally:
@@ -241,8 +245,35 @@ class TestesParar(unittest.TestCase):
         lento = lambda x: (time.sleep(0.002), ROSENBROCK(x))[1]
         mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
         r = resolver(mod, lento, {"tempo_max": 0.05})
-        self.assertEqual(r["status"], "interrompido", r)
+        self.assertEqual(r["status"], "limite_tempo", r)
         self.assertIn("tempo", r["mensagem"])
+
+    def test_pausa_nao_conta_no_tempo_maximo(self):
+        # O usuario fica 1,5 s na pausa (o avaliador "trava" ali e o servir manda
+        # "pausado"): com tempo maximo de 1 s, o GRG ainda assim vai ate o fim.
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        estado = {"pausa": 0.0}
+
+        class Pausa(PlanilhaFalsa):
+            def grad(self, x, h):
+                if self.n_aval > 20 and not estado.get("feita"):
+                    estado["feita"] = True
+                    time.sleep(1.5)
+                    estado["pausa"] = 1.5
+                return PlanilhaFalsa.grad(self, x, h)
+
+        def pausado():
+            p, estado["pausa"] = estado["pausa"], 0.0
+            return p
+        r = resolver(mod, None, {"tempo_max": 1.0}, avaliador=Pausa(ROSENBROCK), pausado=pausado)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertLess(r["t_externo"], 1.0)
+        self.assertAlmostEqual(r["t_pausa"], 1.5)
+        # sem descontar a pausa, o mesmo solve para no tempo maximo
+        estado.clear()
+        estado["pausa"] = 0.0
+        r = resolver(mod, None, {"tempo_max": 1.0}, avaliador=Pausa(ROSENBROCK))
+        self.assertEqual(r["status"], "limite_tempo", r)
 
     def test_externo_mudo_e_encerrado(self):
         # Um "externo" que nunca responde depois do pedido: o Parar o encerra.
@@ -264,6 +295,75 @@ class TestesParar(unittest.TestCase):
             self.assertLess(time.perf_counter() - t, 5)
         finally:
             canal.matar()
+
+
+class TestesEvolutivo(unittest.TestCase):
+    EV = {"metodo": "evolutivo", "semente": 7}
+
+    def test_nao_suave(self):
+        # Funcao com "degraus" (como SE/ARRED numa planilha): o gradiente nao serve
+        F = lambda x: [abs(x[0] - 3.3) + abs(x[1] - 1.7) + 0.5 * (math.floor(x[0]) != 3)]
+        mod = modelo(2, 1, [-8, 8], 0, "min", [], lb=[-10, -10], ub=[10, 10])
+        r = resolver(mod, F, dict(self.EV, polir=False, populacao=40, tempo_sem_melhora=1.0))
+        self.assertIn(r["status"], ("parou", "otimo"), r)
+        self.assertAlmostEqual(r["x"][0], 3.3, delta=0.05)
+        self.assertAlmostEqual(r["x"][1], 1.7, delta=0.05)
+        self.assertTrue(r["metodo"].startswith("Evolutivo"))
+        self.assertGreater(r["geracoes"], 5)
+
+    def test_inteiras_nao_linear(self):
+        # max a*b com a + 2b <= 10, a e b inteiros em [0, 10]: otimo 12 (6*2 ou 4*3)
+        F = lambda x: [x[0] * x[1], x[0] + 2 * x[1]]
+        mod = modelo(2, 2, [0, 0], 0, "max", [("<=", ("y", 1), ("c", 10))], lb=[0, 0], ub=[10, 10],
+                     inteiras=[0, 1])
+        r = resolver(mod, F, dict(self.EV, populacao=30, tempo_sem_melhora=1.0))
+        self.assertEqual(r["x"][0] * r["x"][1], 12.0, r)
+        self.assertTrue(all(v == round(v) for v in r["x"]))
+        self.assertLessEqual(r["x"][0] + 2 * r["x"][1], 10.0)
+
+    def test_igualdade_com_polimento(self):
+        # A razao com soma 1 (como a carteira): o evolutivo chega perto e o GRG fecha
+        mu, sig = [0.08, 0.12, 0.05], [0.10, 0.25, 0.05]
+
+        def F(w):
+            ret = sum(a * b for a, b in zip(mu, w))
+            risco = math.sqrt(sum((s * v) ** 2 for s, v in zip(sig, w))) or 1e-12
+            return [ret / risco * 1000.0, sum(w)]
+        mod = modelo(3, 2, [1 / 3.0] * 3, 0, "max", [("=", ("y", 1), ("c", 1))], ub=[1, 1, 1])
+        r = resolver(mod, F, dict(self.EV, populacao=30, tempo_sem_melhora=1.0))
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertIn("SLSQP", r["metodo"])
+        alvo = [a / s ** 2 for a, s in zip(mu, sig)]
+        alvo = [v / sum(alvo) for v in alvo]
+        for a, b in zip(r["x"], alvo):
+            self.assertAlmostEqual(a, b, places=4)
+
+    def test_precisa_de_limites(self):
+        F = lambda x: [x[0] ** 2]
+        mod = modelo(1, 1, [1], 0, "min", [])  # ub infinito
+        r = resolver(mod, F, self.EV)
+        self.assertEqual(r["status"], "erro")
+        self.assertIn("limite", r["mensagem"])
+
+    def test_parar_no_evolutivo(self):
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        pf = PlanilhaFalsa(ROSENBROCK)
+        r = resolver(mod, None, dict(self.EV, populacao=20), avaliador=pf, deve_parar=lambda: pf.n_aval > 200)
+        self.assertEqual(r["status"], "interrompido", r)
+        self.assertIsNotNone(r["x"])
+        self.assertLess(pf.n_aval, 260)
+
+    def test_tempo_maximo_desconta_pausa(self):
+        # Respostas com "pausado" (o usuario ficou parado na pausa) nao contam no tempo maximo
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+
+        class Lenta(PlanilhaFalsa):
+            def aval(self, x):
+                time.sleep(0.001)
+                return PlanilhaFalsa.aval(self, x)
+        r = resolver(mod, None, dict(self.EV, populacao=10, tempo_max=0.5, polir=False,
+                                     tempo_sem_melhora=0), avaliador=Lenta(ROSENBROCK))
+        self.assertIn("tempo", r["tentativas"])
 
 
 class TestesConferencia(unittest.TestCase):
