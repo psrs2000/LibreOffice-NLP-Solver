@@ -24,7 +24,7 @@ formato no Excel e no LibreOffice). Ela não altera a planilha: no fim, os
 valores originais são escritos de volta e o relatório confere se o estado
 ficou igual ao de antes.
 
-## Como rodar no Windows (LibreOffice 25.8)
+## Como rodar no Windows (LibreOffice 26.8)
 
 1. **Python com SciPy** (só para o teste do canal de texto). Se ainda não
    tiver: instale o Python pelo python.org e, num terminal, rode
@@ -75,27 +75,29 @@ texto** sobe o Python externo, mede o tempo de partida mais o `import scipy`
 e cronometra ciclos de "manda os resultados, recebe o próximo ponto" com o
 tamanho real do modelo, incluindo um lote de n+1 pontos.
 
-## Resultados preliminares (servidor de testes: Linux, LibreOffice 24.2, 4 CPUs)
+## Resultados no Windows (máquina-alvo)
 
-Estes números vêm de uma máquina Linux sem tela. Os do Windows serão
-diferentes, mas as proporções devem se manter.
+Medido pelo menu da extensão, com a planilha aberta na tela: Windows 11,
+LibreOffice 26.8.3.1 (Python 3.13 embutido), Intel de 8 CPUs, Python externo
+3.13.3 com SciPy 1.15.3, encontrado sozinho via `py -3`. Para comparar, a
+última coluna de cada caso traz o servidor de testes (Linux, LibreOffice
+24.2, sem tela).
 
-| | Ração (n = 10, 15 células lidas) | Carteira (n = 195, 3 células lidas) |
-|---|---|---|
-| Recálculo completo inicial | 1,1 ms | 10,8 ms |
-| `auto` (1 avaliação) | **0,24 ms** | **10,6 ms** (escrita 5,7 + recálculo/leitura 4,9) |
-| `dif_finita` (1 variável) | 0,18 ms | **5,3 ms** |
-| `celula_a_celula` | 0,38 ms | 15,0 ms |
-| `calculate` | 0,43 ms | 12,5 ms |
-| `calculateAll` | 0,29 ms | 14,7 ms |
-| Conferência dos modos baratos | OK (diferença 0) | OK (diferença 0) |
-| Ponte UNO remota (`auto`) | 1,19 ms (5× mais lento) | 12,4 ms |
-| Canal de texto: ciclo resultados → próximo ponto | 0,064 ms | **0,12 ms** |
-| Canal de texto: lote de n+1 pontos | 0,18 ms | 10 ms |
-| Partida do Python externo + `import scipy` | 0,33 s | 0,36 s |
-| 1 gradiente por diferenças finitas | 2 ms | **≈ 1,0 s** |
+| Por avaliação | Ração Windows | Ração Linux | Carteira Windows | Carteira Linux |
+|---|---|---|---|---|
+| **`auto`, tela bloqueada** | **0,231 ms** | 0,235 ms | **10,7 ms** | 10,6 ms |
+| `auto`, tela **sem** bloqueio | 12,1 ms (52×) | — | 34,2 ms (3,2×) | — |
+| `dif_finita` (1 variável) | 0,101 ms | 0,177 ms | **4,0 ms** | 5,3 ms |
+| `celula_a_celula` | 0,193 ms | 0,381 ms | 8,9 ms | 15,0 ms |
+| `calculate` | 0,81 ms | 0,43 ms | 21,8 ms (instável: 9–35) | 12,5 ms |
+| `calculateAll` | 0,35 ms | 0,29 ms | 26,1 ms (instável: 17–37) | 14,7 ms |
+| Conferência com recálculo completo | OK | OK | OK | OK |
+| Canal de texto: ciclo resultado → próximo ponto | 0,035 ms | 0,064 ms | **0,081 ms** | 0,12 ms |
+| Canal de texto: lote de n+1 pontos | 0,13 ms | 0,18 ms | 12,5 ms | 10 ms |
+| Partida do Python externo + `import scipy` | 0,60 s | 0,33 s | 0,68 s | 0,36 s |
+| 1 gradiente (n × `dif_finita` + 1 `auto`) | 1 ms | 2 ms | **0,79 s** | 1,0 s |
 
-Experimentos extras na carteira:
+Experimentos extras na carteira (Linux):
 
 * O **cálculo em threads** (opção padrão do LibreOffice) ajuda: desligado, a
   avaliação sobe de 10,4 ms para 12,5 ms.
@@ -106,40 +108,55 @@ Experimentos extras na carteira:
 ### Quantas avaliações um solve de verdade precisa
 
 Com `experimentos/scipy_pela_ponte.py` (SciPy avaliando pela planilha,
-gradiente por diferença finita escrevendo uma célula por vez):
+gradiente por diferença finita escrevendo uma célula por vez), no Linux:
 
-| Caso | Método | Iterações | Avaliações | Tempo | Resultado |
+| Caso | Método | Iterações | Avaliações | Tempo (Linux, ponte UNO) | Resultado |
 |---|---|---|---|---|---|
 | Ração | extração linear + HiGHS (`linprog`) | — | 13 | 0,03 s | custo **1,487816** (ótimo) |
 | Ração | SLSQP | 11 | 124 | 0,1 s | 1,48782 (concorda) |
 | Carteira, B1 fixo em −1, objetivo cru | SLSQP | 24–67 | 4.000–12.700 | 28–93 s | **falha** (busca linear) e termina inviável |
-| Carteira, B1 fixo em −1, **`asinh(objetivo)`** | SLSQP | 29 | 5.517 | 38 s | **converge**: 86,27 → **1243,3**, restrições OK, 16 ativos |
+| Carteira, B1 fixo em −1, **`asinh(objetivo)`** | SLSQP | 29 | 5.517 | 37 s | **converge**: 86,27 → **1243,3**, restrições OK, 16 ativos |
 
-Esses tempos passam pela ponte UNO (≈ 7 ms por avaliação). Dentro do
-LibreOffice, a mesma conta deve ficar em torno de 30 s.
+**Estimativa para o Windows:** o solve da carteira que convergiu tem ~5.460
+avaliações de diferença finita (4,0 ms cada) e ~60 avaliações completas
+(10,7 ms cada). Dá cerca de **22 s de planilha**, mais 0,7 s de partida do
+Python e menos de 0,5 s de canal: **20–25 s no total**. A ração leva poucos
+milissegundos de planilha, e a partida do Python (0,6 s) passa a ser o
+maior custo.
 
 ## Conclusões para a fase 2
 
-1. **A arquitetura de texto está aprovada.** O ciclo pelo canal (0,12 ms)
-   custa cerca de 1% de uma avaliação da carteira (10,6 ms). O gargalo é o
-   recálculo da planilha, não a comunicação nem o otimizador.
-2. **Modo de recálculo:** usar o automático com a tela bloqueada
-   (`lockControllers` + `addActionLock`), sem `calculate()`. Ele é o mais
-   rápido e a conferência mostrou que é exato.
-3. **Escrever as variáveis em bloco** (`setDataArray`). Escrever célula a
-   célula custa 40% a mais.
-4. **O gradiente deve ser calculado do lado da extensão**, mudando uma
-   variável por vez (5,3 ms contra 10,6 ms por avaliação). O protocolo deve
-   ter um comando do tipo "gradiente em x com passo h", em vez de o Python
-   externo mandar n+1 pontos completos.
-5. **Escala do objetivo:** objetivos de razão muito íngremes (como
+1. **A arquitetura de texto está aprovada no Windows.** O ciclo pelo canal
+   (0,08 ms) custa menos de 1% de uma avaliação da carteira (10,7 ms). O
+   gargalo é o recálculo da planilha, não a comunicação nem o otimizador. A
+   extensão abriu o Python externo e achou o SciPy sem configuração.
+2. **Bloquear a tela durante o solve é obrigatório.** Sem bloqueio, o
+   LibreOffice redesenha a planilha a cada escrita: +12 ms por avaliação na
+   ração (52× mais lento) e +23 ms na carteira (3,2×). O progresso deve ser
+   mostrado de vez em quando, com a tela travada no resto do tempo.
+3. **Modo de recálculo: automático** (`lockControllers` + `addActionLock`,
+   sem `calculate()`). É o mais rápido, o mais estável e exato. No Windows,
+   com a janela aberta, `calculate()` e `calculateAll()` ficaram 2–2,5× mais
+   lentos e oscilaram muito.
+4. **Escrever só o que mudou.** O custo da escrita está em marcar como
+   "sujas" as fórmulas que dependem de cada célula alterada, não na chamada
+   da API. Escrever em bloco ou célula a célula empata: o bloco ganhou no
+   Linux e perdeu no Windows (10,7 contra 8,9 ms). Mudar uma variável só
+   custa 4,0 ms.
+5. **O gradiente deve ser calculado do lado da extensão**, mudando uma
+   variável por vez. O protocolo deve ter um comando do tipo "gradiente em x
+   com passo h", em vez de o Python externo mandar n+1 pontos completos.
+6. **Abrir o Python externo cedo.** A partida mais o `import scipy` leva
+   0,6–0,7 s. Isso é desprezível na carteira, mas é 200× o solve da ração.
+   O processo deve subir quando a janela do solver abrir, ou ficar vivo
+   entre um solve e outro.
+7. **Escala do objetivo:** objetivos de razão muito íngremes (como
    Sharpe/(1−R²) da carteira) precisam de transformação. O `asinh` que o
    `optimizer.py` do Portfolio_Optimizer_TKINTER já usa resolveu o caso. O
    solver geral deve oferecer essa opção ou escalar automaticamente.
-6. **Ordem de grandeza na carteira:** NLP em ~30 iterações, ~5.500
-   avaliações, ~30–40 s. O evolutivo é muito mais caro: uma geração com
-   população 15·n = 2.925 pontos leva cerca de 30 s, então só serve com
-   população pequena ou como complemento.
+8. **O evolutivo é caro** neste tamanho: uma geração com população
+   15·n = 2.925 pontos leva cerca de 32 s. Ele só serve com população pequena
+   ou como complemento do método por gradiente.
 
 ## Observações sobre os casos de referência (para confirmar)
 
