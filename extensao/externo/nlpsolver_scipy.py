@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.5.1"
+VERSAO = "0.5.2"
 
 
 def log(*partes):
@@ -701,6 +701,12 @@ def limpar_limites(P, r, y_de, tol_viol, np, tol=1e-9):
 def main():
     entrada = sys.stdin.buffer
     saida = sys.stdout.buffer
+    try:
+        # O processo roda com -E (ignora PYTHONIOENCODING); sem isto o log
+        # sai na codificacao do Windows e os acentos viram lixo.
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
     def enviar(obj):
         saida.write(json.dumps(obj, separators=(",", ":")).encode("utf-8") + b"\n")

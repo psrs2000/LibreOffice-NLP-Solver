@@ -252,6 +252,9 @@ várias vezes mais lento.
 | Carteira | Linux, 0.5.0, **pausa** aos 6 s e **Continuar** | SLSQP com `asinh` | 61 | 11.912 | 67 s (fora os 4 s de pausa) | **8191,46**: a pausa não muda o caminho do método |
 | Ração | Linux, 0.5.0, **Evolutivo** (população 100, semente 7, tempo máximo 30 s) | evolução diferencial + SLSQP | 850 gerações + 17 | 94.165 | 24 s | **1,4878155** (o LP dá 1,487816) |
 | Carteira | Windows 11, pela janela do modelo (0.5.0), gráfico fora da tela, partindo de 3937,92 | SLSQP com `asinh` | 61 | 11.904 | **59,6 s** (57,2 s de planilha); até começar: 0,16 s (o Python abriu com a janela do modelo) | **8191,46**, mantida |
+| Carteira | Windows 11, 0.5.0, **gráfico à vista**, partindo do ótimo | SLSQP com `asinh` | 1 | 204 | 1,0 s, mas **gravar o modelo levou 2,7 s** (0,13 s com o gráfico fora da tela) | 8191,46 |
+| Carteira | Windows 11, **0.5.1**, gráfico à vista, **4 pausas** com Continuar (11 s) | SLSQP com `asinh` | 61 | 11.904 | **63 s** (59,8 s de planilha), fora as pausas; gravar o modelo: **0,12 s** (53 nomes) | **8191,46**: mesmo caminho que sem pausa |
+| Carteira | Windows 11, 0.5.0, **Evolutivo** (pelo log do externo) | evolução diferencial + SLSQP | 27 gerações + 58 | — | 31 s de evolutivo (30 s sem melhora) + polimento | **8191,46** |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
