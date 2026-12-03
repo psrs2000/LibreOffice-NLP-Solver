@@ -414,7 +414,7 @@ class Solve(object):
                 self.pode_pausar = False
             r["t_solver"] = time.perf_counter() - t1 - self.t_pausas
             for k in ("status", "mensagem", "metodo", "iteracoes", "tentativas", "aviso",
-                      "erro_linearidade", "pedidos", "t_externo", "geracoes", "populacao"):
+                      "erro_linearidade", "pedidos", "t_externo", "geracoes", "populacao", "buscas_locais"):
                 if k in fim:
                     r[k] = fim[k]
             x = fim.get("x")
@@ -578,7 +578,9 @@ def relatorio(r, nome_doc=""):
     if r.get("rodada"):
         L.append("Este solve continuou de onde o anterior parou (rodada %d)." % r["rodada"])
     if r.get("geracoes"):
-        L.append("Evolutivo: %s gerações, população %s" % (r["geracoes"], r.get("populacao", "-")))
+        L.append("Evolutivo: %s gerações, população %s%s" % (
+            r["geracoes"], r.get("populacao", "-"),
+            ", %s buscas locais com o GRG" % r["buscas_locais"] if r.get("buscas_locais") else ""))
     if r.get("t_gravar") is not None:
         L.append("Tempo para gravar o modelo (janela do modelo): %.2f s (%s nomes mudaram)"
                  % (r["t_gravar"], r.get("nomes_gravados", "?")))

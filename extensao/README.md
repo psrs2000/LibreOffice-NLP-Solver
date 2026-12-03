@@ -38,14 +38,14 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   restrição nos campos, para **Alterar** ou **Excluir**.
 * **Tornar não negativas as variáveis sem limite inferior**: como no Excel.
 * **Método**: GRG Não Linear (SLSQP), LP Simplex (HiGHS) ou Evolutivo
-  (evolução diferencial do SciPy; veja "Como resolve").
+  (evolução diferencial com busca local pelo GRG; veja "Como resolve").
 * **Opções...**: as opções do Solver do Excel, gravadas com os mesmos nomes:
   * tempo máximo (segundos) e iterações máximas (vazio = sem limite; no
     Evolutivo as iterações são as gerações). A pausa não conta no tempo;
   * precisão das restrições (padrão 0,000001);
   * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
     sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
-    convergência (0,0001) e "polir no fim com o GRG".
+    convergência (0,0001) e "refinar com o GRG durante e no fim".
 
   Passe o mouse sobre cada opção para ver o que ela faz. **Padrões** volta
   aos valores padrão.
@@ -115,15 +115,40 @@ python.org e do Anaconda/Miniconda.
   convergir, tenta com o objetivo cru e fica com o melhor ponto viável. No
   fim, variáveis que ficaram a 1e-9 de um limite (restos como 3e-21) são
   encostadas no limite, se isso não piorar nada.
-* **Evolutivo**: evolução diferencial (`scipy.optimize.differential_evolution`)
-  para modelos não suaves (SE, PROCV, ARRED...) ou com variáveis inteiras e
-  binárias num modelo não linear. Precisa de limites inferior e superior em
-  todas as variáveis (restrições como `B1:B10 <= 100`). A população
-  inicial inclui os valores atuais da planilha. As restrições entram como
-  restrições do próprio método (pontos viáveis vêm antes). Para pelo tempo
-  máximo, pelas gerações, pela convergência ou quando o melhor ponto não
-  melhora pelo "tempo máximo sem melhora". No fim, se "polir" estiver
-  marcado, o GRG (SLSQP) refina o melhor ponto com as inteiras fixas.
+* **Evolutivo**: evolução diferencial própria (cada ponto adapta seus
+  parâmetros, como no jDE; mutação "current-to-pbest") para modelos não
+  suaves (SE, PROCV, ARRED...) ou com variáveis inteiras e binárias num
+  modelo não linear. Precisa de limites inferior e superior em todas as
+  variáveis (restrições como `B1:B10 <= 100`). A população inicial inclui
+  os valores atuais da planilha e metade dela fica perto deles.
+  * Restrições **lineares** nas variáveis (como "soma = 1"), de qualquer
+    modelo, são percebidas no começo (um gradiente e uma avaliação) e
+    cumpridas por conserto: cada ponto é projetado nelas antes de ir à
+    planilha, sem gastar avaliações. As outras restrições seguem as regras
+    de Deb (ponto viável ganha do inviável; entre inviáveis, a menor
+    violação).
+  * Com "refinar com o GRG" marcado: quando a evolução empaca (10 gerações
+    sem melhora significativa), ou quando a última busca local rendeu mais
+    por segundo que a evolução, roda uma **busca local** curta com o GRG a
+    partir do melhor ponto (10 iterações, dobrando enquanto render mais que
+    a evolução). O ponto achado volta para a população. É o que faz o
+    evolutivo andar em objetivos de "crista estreita", como o da carteira,
+    em que a evolução sozinha empaca.
+  * Para pelo tempo máximo, pelas gerações, pela convergência ou quando o
+    melhor ponto não melhora pelo "tempo máximo sem melhora". No fim, o GRG
+    refina o melhor ponto com as inteiras fixas (com tempo máximo, a
+    evolução usa até 80% dele e deixa o resto para isso).
+* **Partida suave do GRG** (busca local, polimento e **Continuar**): o
+  SLSQP começa supondo curvatura 1 na escala do objetivo. Com um objetivo
+  na casa dos milhares, o primeiro passo sai enorme e joga fora o ponto de
+  partida: na carteira, partindo de 8159,6, a primeira iteração caía para
+  0,4 e o GRG reconstruía tudo (48 iterações). Nesses casos o objetivo é
+  multiplicado por um fator calculado pelo gradiente no ponto de partida,
+  para o primeiro passo andar no máximo 30% da largura dos limites em cada
+  variável: a mesma partida levou 42 iterações, subindo sempre (3993 na
+  primeira, 8042 na segunda). É o mesmo efeito de dividir o objetivo por
+  10.000 na planilha, mas calculado sozinho. Se o GRG parar por tempo ou
+  por iterações, fica o melhor ponto visitado, não o último.
 * **No fim**, a extensão confere a solução na própria planilha (restrições,
   limites e inteiros, tolerância relativa 1e-6, ou a precisão das opções).
   É essa conferência que define o botão recomendado.
@@ -255,6 +280,13 @@ várias vezes mais lento.
 | Carteira | Windows 11, 0.5.0, **gráfico à vista**, partindo do ótimo | SLSQP com `asinh` | 1 | 204 | 1,0 s, mas **gravar o modelo levou 2,7 s** (0,13 s com o gráfico fora da tela) | 8191,46 |
 | Carteira | Windows 11, **0.5.1**, gráfico à vista, **4 pausas** com Continuar (11 s) | SLSQP com `asinh` | 61 | 11.904 | **63 s** (59,8 s de planilha), fora as pausas; gravar o modelo: **0,12 s** (53 nomes) | **8191,46**: mesmo caminho que sem pausa |
 | Carteira | Windows 11, 0.5.0, **Evolutivo** (pelo log do externo) | evolução diferencial + SLSQP | 27 gerações + 58 | — | 31 s de evolutivo (30 s sem melhora) + polimento | **8191,46** |
+| Carteira | Linux, **0.5.2**, Evolutivo, tempo máximo 40 s, sem polimento | evolução diferencial do SciPy | 29 gerações | — | 40 s | **3937,92**: não sai do ponto inicial (crista estreita) |
+| Carteira | Linux, 0.6.0, **Evolutivo**, padrões, semente 7, sem tempo máximo | evolução própria + 3 buscas locais (10, 20 e 38 iter.) + SLSQP | 61 gerações + 69 | 20.364 | **131 s** (8191,46 aos ~100 s; depois, 30 s sem melhora) | **8191,46**: 5042 → 7845 → 8184,6 → 8191,46 |
+| Carteira | Linux, 0.6.0, Evolutivo, semente 7, **tempo máximo 100 s** | evolução própria + 3 buscas locais + SLSQP | 31 gerações + 64 | — | 100 s | **8190,54** (cortado pelo tempo) |
+| Ração | Linux, 0.6.0, **Evolutivo** (população 100, semente 7, tempo máximo 30 s) | evolução própria + 2 buscas locais + SLSQP | 454 gerações + 17 | — | **19,8 s** (a população convergiu) | **1,4878155**, restrições OK |
+| Carteira | Linux, GRG partindo de **8159,59** (ponto bom) | SLSQP com `asinh` | **48** | — | 45,7 s | 8191,46; a **1ª iteração caía para 0,4** |
+| Carteira | Linux, 0.6.0, o mesmo com a **partida suave** | SLSQP com `asinh` | **42** | 8.290 | 41,4 s | 8191,46; sobe sempre (3993, 8042, 8047...) |
+| Carteira | Linux, 0.6.0, com a janela: GRG parado aos 25 s (4181,5) e **Continuar** | SLSQP com `asinh`, partida suave | 43 | — | 25 s + **40,5 s** | **8191,46**, mantida (do zero: 61 iterações, 59 s) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

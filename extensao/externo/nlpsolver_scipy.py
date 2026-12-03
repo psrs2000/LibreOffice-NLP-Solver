@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.5.2"
+VERSAO = "0.6.0"
 
 
 def log(*partes):
@@ -352,6 +352,25 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             T = lambda v: v
             dT = lambda v: 1.0
         s = P.sinal
+        # Partida suave (busca local do evolutivo, polimento, Continuar): o
+        # SLSQP comeca supondo curvatura 1 na escala do objetivo e, com um
+        # objetivo de milhares, o primeiro passo sai enorme e joga fora o
+        # ponto de partida (na carteira, de 8159 para 0,4). Aqui o objetivo e
+        # multiplicado por k para o primeiro passo andar no maximo
+        # "_passo_inicial" da largura dos limites em cada variavel. k >= 1e-3
+        # para nao afrouxar demais o teste de convergencia (ftol).
+        delta = float(op.get("_passo_inicial") or 0)
+        if s and delta > 0:
+            y, J = yJ(x_ini)
+            g = dT(float(y[P.obj])) * J[P.obj]
+            larg = P.ub - P.lb
+            w = np.where(np.isfinite(larg), larg, np.maximum(1.0, np.abs(x_ini)))
+            usar = (w > 0) & np.isfinite(g)
+            razao = float(np.max(np.abs(g[usar]) / w[usar], initial=0.0))
+            if razao > delta:
+                k = max(1e-3, delta / razao)
+                log("%s: partida suave, objetivo vezes %.3g" % (rotulo, k))
+                s = s * k
 
         def f(x):
             return s * float(T(P.objetivo(y_de(x)))) if s else 0.0
@@ -369,12 +388,23 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
         if len(P.Re):
             cons.append({"type": "eq", "fun": lambda x: P.residuos(x, y_de(x))[1],
                          "jac": lambda x: P.jac_residuos(yJ(x)[1])[1]})
-        estado = {"k": 0, "x": x_ini.copy()}
+        estado = {"k": 0, "x": x_ini.copy(), "melhor": None}
+
+        def anotar(x, y):
+            # O SLSQP nao melhora a cada iteracao: se parar por limite, fica o
+            # melhor ponto visitado (viaveis primeiro), nao o ultimo.
+            v = P.violacao(x, y)
+            c = (0, P.sinal * P.objetivo(y)) if v <= tol_viol else (1, v)
+            if estado["melhor"] is None or c < estado["melhor"][0]:
+                estado["melhor"] = (c, x.copy())
+
+        anotar(x_ini, y_de(x_ini))
 
         def callback(xk):
             estado["k"] += 1
             estado["x"] = np.array(xk, dtype=float)
             fk = P.objetivo(y_de(estado["x"]))
+            anotar(estado["x"], y_de(estado["x"]))
             plan.progresso(iter=estado["k"], f=fk, texto=texto_extra + rotulo, x=estado["x"].tolist())
             if tempo_max and plan.tempo() > tempo_max:
                 estado["motivo"] = "tempo máximo atingido"
@@ -396,6 +426,9 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
                 estado["limite"] = "limite_tempo"
             else:
                 interrompido = True
+        if estado.get("limite") and not interrompido:
+            anotar(x, y_de(x))
+            x = estado["melhor"][1]
         y = y_de(x)
         log("%s: ok=%s nit=%d f=%r msg=%s" % (rotulo, ok, nit, P.objetivo(y), msg))
         return {"x": x, "ok": ok, "mensagem": msg, "iteracoes": nit, "f": P.objetivo(y),
@@ -436,7 +469,7 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
 
 
 # ---------------------------------------------------------------------------
-# Evolutivo: evolucao diferencial (scipy.optimize.differential_evolution)
+# Evolutivo: evolucao diferencial propria, com busca local pelo GRG
 # ---------------------------------------------------------------------------
 
 def _hipercubo(rng, S, n, np):
@@ -446,7 +479,153 @@ def _hipercubo(rng, S, n, np):
     return u
 
 
+def _linhas_lineares(P, plan, np, rng, tol=1e-6):
+    """Quais restricoes sao lineares nas variaveis (dentro dos limites)?
+    Devolve (A_eq, b_eq, A_in, b_in): A x + b = 0 e A x + b >= 0, so com as
+    linhas lineares. Custa um gradiente (n + 1 avaliacoes) e uma avaliacao
+    num ponto sorteado, e so se alguma restricao depender de celulas."""
+    n, m, nm = P.n, P.m, P.n + P.m
+    R = np.vstack([P.Re, P.Ri]) if (len(P.Re) or len(P.Ri)) else np.zeros((0, nm + 1))
+    if not len(R):
+        return None
+    usa_y = R[:, n:nm] != 0
+    J = np.zeros((m, n))
+    c = np.zeros(m)
+    lineares_y = np.ones(m, dtype=bool)
+    if usa_y.any():
+        x0 = P.x0
+        largura = P.ub - P.lb
+        h = 0.5 * largura
+        h[x0 + h > P.ub] *= -1.0
+        h[largura <= 0] = 0.0
+        y0, J = plan.grad(x0, h)
+        xr = P.lb + rng.random(n) * largura
+        yr = plan.aval(xr)
+        prev = y0 + J @ (xr - x0)
+        erro = np.abs(yr - prev) / np.maximum(1.0, np.abs(yr))
+        lineares_y = np.isfinite(yr) & np.isfinite(y0) & (erro <= tol)
+        c = y0 - J @ x0
+    linear = ~np.any(usa_y & ~lineares_y[None, :], axis=1)
+    A = R[:, :n] + R[:, n:nm] @ J
+    b = R[:, n:nm] @ c + R[:, nm]
+    ne = len(P.Re)
+    eq, ineq = linear[:ne], linear[ne:]
+    if not (eq.any() or ineq.any()):
+        return None
+    return A[:ne][eq], b[:ne][eq], A[ne:][ineq], b[ne:][ineq]
+
+
+def _reparador(P, lin, livre, np, voltas=30):
+    """Funcao que leva cada ponto (linhas de X) ao ponto mais proximo que
+    cumpre as restricoes lineares, mexendo so nas variaveis livres: projecao
+    exata em cada restricao (com os limites), repetida em ciclo. Nao avalia
+    a planilha. Assim o evolutivo nao perde tempo com pontos que nao somam 1,
+    por exemplo."""
+    Ae, be, Ai, bi = lin
+    linhas = [(a, a * livre, b, True) for a, b in zip(Ae, be)] + \
+             [(a, a * livre, b, False) for a, b in zip(Ai, bi)]
+    linhas = [(a, d, b, igual, float(a @ d), d != 0) for a, d, b, igual in linhas if np.any(d != 0)]
+    if not linhas:
+        return None
+    lb, ub = P.lb, P.ub
+
+    def projetar(X, a, d, b, igual, ad, nz):
+        # a.x + b = 0 (ou >= 0) com lb <= x <= ub, andando so nas livres:
+        # x(t) = clip(X - t d), e a.x(t) + b cai com t (d = a nas livres).
+        # Violacoes de arredondamento (1e-9 relativo) ficam como estao: num
+        # vertice com varias restricoes ativas, projetar uma de cada vez faz o
+        # ponto escorregar pela quina (o otimo do GRG andava 0,004 por causa
+        # de violacoes de 1e-11).
+        g = X @ a + b
+        tol = 1e-9 * (1.0 + abs(b))
+        alvo = np.abs(g) > tol if igual else g < -tol
+        if not alvo.any():
+            return X
+        Y = X[alvo]
+        # Caso comum: o passo exato sem bater em limite nenhum.
+        t0 = g[alvo] / ad
+        Z = Y - t0[:, None] * d
+        dentro = np.all((Z >= lb) & (Z <= ub), axis=1)
+        if not dentro.all():
+            # Os que batem em limites: g(t) = a.clip(x - t d) + b e linear por
+            # partes e nao cresce; Newton (que acha a raiz em poucos passos)
+            # protegido por bissecao no intervalo [lo, hi].
+            F = Y[~dentro]
+            t1 = (F[:, nz] - ub[nz]) / d[nz]
+            t2 = (F[:, nz] - lb[nz]) / d[nz]
+            lo = np.minimum(t1, t2).min(axis=1)
+            hi = np.maximum(t1, t2).max(axis=1)
+            t = np.clip(t0[~dentro], lo, hi)
+            tol_g = 1e-12 * (1.0 + abs(b))
+            for _ in range(60):
+                W = F - t[:, None] * d
+                gt = np.clip(W, lb, ub) @ a + b
+                acima = gt > 0
+                lo = np.where(acima, t, lo)
+                hi = np.where(acima, hi, t)
+                if np.all(np.abs(gt) <= tol_g):
+                    break
+                livre_t = (W > lb) & (W < ub)
+                inclin = (livre_t * (a * d)).sum(axis=1)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    tn = t + gt / inclin
+                ruim = ~np.isfinite(tn) | (tn <= lo) | (tn >= hi)
+                t = np.where(ruim, 0.5 * (lo + hi), tn)
+            # Para ">=", fica do lado em que a.x + b >= 0.
+            t = np.where(gt >= 0, t, lo) if not igual else t
+            Z[~dentro] = np.clip(F - t[:, None] * d, lb, ub)
+        X = X.copy()
+        X[alvo] = np.clip(Z, lb, ub)
+        return X
+
+    iguais = [l for l in linhas if l[3]]
+
+    def reparar(X, voltas=voltas):
+        X = np.clip(np.asarray(X, dtype=float), lb, ub)
+        for _ in range(max(1, int(voltas))):
+            for a, d, b, igual, ad, nz in linhas:
+                X = projetar(X, a, d, b, igual, ad, nz)
+            if len(linhas) == 1:
+                return X
+            pior = 0.0
+            for a, d, b, igual, _, _ in linhas:
+                g = X @ a + b
+                pior = max(pior, float((np.abs(g) if igual else -g).max()) / (1.0 + abs(b)))
+            if pior <= 1e-9:
+                return X
+        # Sem tempo para cumprir tudo: as igualdades por ultimo (o evolutivo
+        # quase nunca acerta uma igualdade sozinho; desigualdades ele acha).
+        for a, d, b, igual, ad, nz in iguais:
+            X = projetar(X, a, d, b, igual, ad, nz)
+        return X
+    return reparar
+
+
+def _fixar_inteiras(P, x, inteiras, np):
+    """Copia do problema com as variaveis inteiras presas nos valores de x
+    (para rodar o GRG, que nao trata inteiras)."""
+    P2 = copy.copy(P)
+    P2.lb, P2.ub = P.lb.copy(), P.ub.copy()
+    xi = np.array(x, dtype=float)
+    if inteiras.any():
+        xi[inteiras] = np.round(xi[inteiras])
+        P2.lb[inteiras] = xi[inteiras]
+        P2.ub[inteiras] = xi[inteiras]
+    P2.inteiras = []
+    P2.x0 = np.clip(xi, P2.lb, P2.ub)
+    return P2
+
+
 def resolver_evolutivo(P, plan, op, np, scipy_opt):
+    """Evolucao diferencial propria (jDE: cada ponto adapta seus F e CR;
+    mutacao current-to-pbest/1), com:
+      - restricoes lineares cumpridas por conserto (projecao), sem avaliar;
+      - regras de Deb para as restricoes (viavel ganha de inviavel; entre
+        inviaveis, a menor violacao);
+      - uma geracao inteira avaliada num pedido so;
+      - com "polir": quando a populacao empaca, uma busca local curta com o
+        GRG a partir do melhor ponto (o resultado volta para a populacao) e,
+        no fim, o polimento com o GRG."""
     n = P.n
     sem_limite = [P.nomes_x[j] for j in range(n) if not (np.isfinite(P.lb[j]) and np.isfinite(P.ub[j]))]
     if sem_limite:
@@ -465,50 +644,38 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
     tol_viol = float(op.get("tol_restricoes", 1e-6))
     polir = bool(op.get("polir", True))
     # Igualdades: o evolutivo quase nunca cai exatamente nelas; ele trabalha
-    # com uma folga e o polimento com o GRG (se houver) aperta no fim.
+    # com uma folga e o GRG (se houver) aperta.
     folga_igual = float(op.get("folga_igualdade", 1e-4)) if polir else tol_viol
     inteiras = np.zeros(n, dtype=bool)
     if P.inteiras:
         inteiras[P.inteiras] = True
+    lb_int, ub_int = np.ceil(P.lb), np.floor(P.ub)
     rng = np.random.default_rng(semente if semente else None)
+    # Busca local com o GRG durante a evolucao (so com "polir" e se houver
+    # variavel continua para mexer).
+    hibrido = polir and not inteiras.all()
 
-    melhor = {"x": P.x0.copy(), "f": None, "viol": math.inf, "t": plan.tempo(),
+    # Restricoes lineares (como "soma = 1") sao cumpridas por construcao: cada
+    # ponto do evolutivo e consertado antes de ir a planilha.
+    reparar = None
+    try:
+        lin = _linhas_lineares(P, plan, np, rng)
+        if lin is not None:
+            livre = (P.ub > P.lb) & ~inteiras
+            reparar = _reparador(P, lin, livre, np)
+    except ErroPlanilha:
+        reparar = None
+    if reparar is not None:
+        log("evolutivo: %d restrições lineares cumpridas por conserto" % (len(lin[0]) + len(lin[2])))
+
+    estado = {"ger": 0, "motivo": None}
+    melhor = {"x": P.x0.copy(), "f": None, "viol": math.inf, "t": plan.tempo(), "ger": 0,
               "f_ref": None, "viol_ref": math.inf}
     # "Melhora" para o tempo sem melhora: so conta uma melhora relativa maior
     # que a convergencia (o Excel fala em melhora "significativa"); senao o
     # evolutivo segue por migalhas ate o tempo maximo.
     tol_melhora = convergencia if convergencia > 0 else 1e-4
     memoria = {}
-
-    def _guardar(x, y):
-        ok = all(np.isfinite(y[k]) for k in P.y_usados)
-        if ok:
-            f = P.objetivo(y)
-            v = P.violacao(x, y)
-            ri, re_ = P.residuos(x, y)
-        else:
-            f, v = math.nan, math.inf
-            ri = np.full(len(P.Ri), -1e30)
-            re_ = np.full(len(P.Re), 1e30)
-        memoria[x.tobytes()] = (f, v, ri, re_)
-        _anotar(x, f, v)
-
-    def avaliar_lote(X):
-        """X: pontos nas linhas (S, n). Os que ainda nao foram avaliados vao
-        a planilha num pedido so (uma geracao inteira de uma vez: o vai e vem
-        do canal custa mais que a planilha leve)."""
-        X = np.ascontiguousarray(X, dtype=float)
-        faltam = [i for i in range(len(X)) if X[i].tobytes() not in memoria]
-        if faltam:
-            if len(memoria) + len(faltam) > 4 * S:
-                memoria.clear()
-                faltam = list(range(len(X)))
-            for i, y in zip(faltam, plan.avals(X[faltam])):
-                _guardar(X[i].copy(), y)
-        return [memoria[X[i].tobytes()] for i in range(len(X))]
-
-    def avaliar(x):
-        return avaliar_lote(np.asarray(x, dtype=float).reshape(1, -1))[0]
 
     def _anotar(x, f, v):
         if not math.isfinite(v):
@@ -528,123 +695,295 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
                 else:
                     significativa = v < (1.0 - 10 * tol_melhora) * melhor["viol_ref"]
                 if significativa:
-                    melhor.update(t=plan.tempo(), f_ref=f, viol_ref=v)
+                    melhor.update(t=plan.tempo(), ger=estado["ger"], f_ref=f, viol_ref=v)
 
-    # O SciPy chama as funcoes "vetorizadas": X com um ponto por coluna (n, S).
-    def _colunas(X):
-        X = np.asarray(X, dtype=float)
-        return X.reshape(-1, 1) if X.ndim == 1 else X
+    def _guardar(x, y):
+        """Guarda (energia, violacao para o evolutivo) do ponto x."""
+        if all(np.isfinite(y[k]) for k in P.y_usados):
+            f = P.objetivo(y)
+            v = P.violacao(x, y)
+            ri, re_ = P.residuos(x, y)
+            vd = max(float(np.max(-ri, initial=0.0)), float(np.max(np.abs(re_) - folga_igual, initial=0.0)))
+            e = P.sinal * f if P.sinal else 0.0
+        else:
+            f, v, vd, e = math.nan, math.inf, math.inf, math.inf
+        memoria[x.tobytes()] = (e, vd)
+        _anotar(x, f, v)
 
-    def energia(X):
-        un = np.ndim(X) == 1
-        e = np.array([(P.sinal * f if P.sinal else 0.0) if math.isfinite(f) else math.inf
-                      for f, _, _, _ in avaliar_lote(_colunas(X).T)])
-        return e[0] if un else e
+    # O conserto nao pode custar mais que ~20% do tempo da planilha: com uma
+    # planilha leve e muitas restricoes, faz menos voltas de projecao.
+    conserto = {"voltas": 30, "t": 0.0, "pontos": 0, "t_aval": 0.0, "avals": 0}
 
-    restricoes = []
-    if len(P.Ri) or len(P.Re):
-        def g(X):
-            un = np.ndim(X) == 1
-            G = np.array([np.concatenate([ri, re_]) for _, _, ri, re_ in avaliar_lote(_colunas(X).T)]).T
-            return G[:, 0] if un else G
-        lb_g = np.concatenate([np.zeros(len(P.Ri)), np.full(len(P.Re), -folga_igual)])
-        ub_g = np.concatenate([np.full(len(P.Ri), np.inf), np.full(len(P.Re), folga_igual)])
-        restricoes = [scipy_opt.NonlinearConstraint(g, lb_g, ub_g)]
+    def ajustar(X):
+        """Limites, conserto das restricoes lineares e inteiras arredondadas."""
+        X = np.clip(np.asarray(X, dtype=float), P.lb, P.ub)
+        if reparar is not None:
+            t = time.perf_counter()
+            X = reparar(X, conserto["voltas"])
+            conserto["t"] += time.perf_counter() - t
+            conserto["pontos"] += len(X)
+        if inteiras.any():
+            X[:, inteiras] = np.clip(np.round(X[:, inteiras]), lb_int[inteiras], ub_int[inteiras])
+        return np.ascontiguousarray(X)
 
-    # Populacao inicial: hipercubo latino nos limites, com o ponto atual da
-    # planilha como primeiro membro.
-    pop = P.lb + _hipercubo(rng, S, n, np) * (P.ub - P.lb)
-    pop[0] = np.clip(P.x0, P.lb, P.ub)
-    if inteiras.any():
-        pop[:, inteiras] = np.clip(np.round(pop[:, inteiras]), P.lb[inteiras], P.ub[inteiras])
+    def avaliar_lote(X):
+        """X (ja ajustado): pontos nas linhas. Os que ainda nao foram
+        avaliados vao a planilha num pedido so (uma geracao inteira de uma
+        vez: o vai e vem do canal custa mais que a planilha leve).
+        Devolve (energia, violacao) de cada ponto."""
+        novos = {}
+        for i in range(len(X)):
+            k = X[i].tobytes()
+            if k not in memoria:
+                novos.setdefault(k, i)
+        if novos:
+            if len(memoria) + len(novos) > 4 * S:
+                memoria.clear()
+                novos = {}
+                for i in range(len(X)):
+                    novos.setdefault(X[i].tobytes(), i)
+            idx = list(novos.values())
+            t = time.perf_counter()
+            ys = plan.avals(X[idx])
+            conserto["t_aval"] += time.perf_counter() - t
+            conserto["avals"] += len(idx)
+            for i, y in zip(idx, ys):
+                _guardar(X[i].copy(), y)
+        R = [memoria[X[i].tobytes()] for i in range(len(X))]
+        return np.array([r[0] for r in R], dtype=float), np.array([r[1] for r in R], dtype=float)
 
-    estado = {"ger": 0, "motivo": None}
-    avaliar(pop[0].copy())
-    f0 = melhor["f"]
+    def ganha(e1, v1, e2, v2):
+        """Regras de Deb: o ponto 1 e melhor ou igual ao 2?"""
+        f1, f2 = v1 <= tol_viol, v2 <= tol_viol
+        return np.where(f1 & f2, e1 <= e2, np.where(f1 != f2, f1, v1 <= v2))
+
+    def ordem_pop(E, V):
+        viavel = V <= tol_viol
+        return np.lexsort((np.where(viavel, E, V), ~viavel))
+
+    # O ponto de partida (os valores da planilha) conta como candidato.
+    y0 = plan.aval(P.x0)
+    _guardar(P.x0.copy(), y0)
+    f0 = P.objetivo(y0) if all(np.isfinite(y0[k]) for k in P.y_usados) else None
+
+    # Populacao inicial: o ponto atual (consertado), metade perto dele (passos
+    # de 1% a 20% da largura dos limites: para melhorar a partir dele, e nao
+    # so sortear longe) e o resto em hipercubo latino nos limites.
+    X = P.lb + _hipercubo(rng, S, n, np) * (P.ub - P.lb)
+    X[0] = P.x0
+    perto = max(0, S // 2 - 1)
+    if perto:
+        escala = np.exp(rng.uniform(np.log(0.01), np.log(0.2), size=(perto, 1)))
+        X[1:1 + perto] = X[0] + rng.normal(size=(perto, n)) * escala * (P.ub - P.lb)
+    X = ajustar(X)
+    E, V = avaliar_lote(X)
+    Fp = np.full(S, 0.5)
+    CRp = np.full(S, 0.9)
+    p_melhores = max(2, int(round(0.1 * S)))
+    linhas = np.arange(S)
 
     # Com o polimento, o evolutivo usa ate 80% do tempo maximo e deixa o
     # resto para o GRG.
-    tempo_de = 0.8 * tempo_max if (tempo_max and polir and not inteiras.all()) else tempo_max
+    tempo_de = 0.8 * tempo_max if (tempo_max and hibrido) else tempo_max
+    escala_ls = op.get("escala_objetivo", "auto")
+    if escala_ls == "auto":
+        escala_ls = "asinh"
+    busca = {"feitas": 0, "melhoraram": 0, "iter": 10, "ger_fim": 0, "vistos": set(),
+             "taxa": None, "taxa_de": 0.0, "t_fim": plan.tempo(), "ref": None, "inutil": False}
+    ESPERA = 10  # geracoes da evolucao entre uma busca local e a seguinte
 
-    def callback(xk, convergence=0.0):
-        estado["ger"] += 1
-        plan.progresso(iter=estado["ger"], f=melhor["f"], x=melhor["x"].tolist(),
-                       texto="evolutivo, geração %d" % estado["ger"])
-        t = plan.tempo()
-        if tempo_de and t > tempo_de:
-            estado["motivo"] = "tempo máximo atingido" if tempo_de == tempo_max else \
-                "80% do tempo máximo (o resto fica para o polimento)"
+    def situacao():
+        return (melhor["viol"], melhor["f"])
+
+    def ganho(a, b):
+        """Quanto o melhor ponto melhorou da situacao a para a b."""
+        (va, fa), (vb, fb) = a, b
+        if fb is None or not math.isfinite(vb):
+            return 0.0
+        if fa is None or not math.isfinite(va):
+            return math.inf
+        if vb <= tol_viol:
+            if va > tol_viol:
+                return math.inf
+            return max(0.0, P.sinal * (fa - fb)) if P.sinal else 0.0
+        return math.inf if vb < va else 0.0
+
+    def busca_local():
+        """Algumas iteracoes do GRG a partir do melhor ponto da populacao; se
+        melhorar, o ponto entra no lugar do pior. Devolve True se o usuario
+        pediu para parar."""
+        i0 = ordem_pop(E, V)[0]
+        x_ini = X[i0].copy()
+        busca["vistos"].add(x_ini.tobytes())
+        busca["feitas"] += 1
+        antes, t0 = situacao(), plan.tempo()
+        P2 = _fixar_inteiras(P, x_ini, inteiras, np)
+        # Partida suave: o primeiro passo do GRG fica pequeno, para ele
+        # melhorar a partir deste ponto em vez de saltar para longe.
+        op2 = dict(op, max_iter=busca["iter"], escala_objetivo=escala_ls, _passo_inicial=0.3,
+                   tempo_max=tempo_de or 0,
+                   _texto="evolutivo, geração %d, busca local com o GRG: " % estado["ger"])
+        try:
+            r = resolver_slsqp(P2, plan, op2, np, scipy_opt)
+        except ErroPlanilha as e:
+            log("busca local: erro na planilha (%s)" % e)
+            r = {"status": "erro", "x": None}
+        busca["ger_fim"] = estado["ger"]
+        if r["status"] == "interrompido":
             return True
-        if sem_melhora and t - melhor["t"] > sem_melhora:
-            estado["motivo"] = "%.0f s sem melhora" % sem_melhora
-            return True
+        melhorou = False
+        if r.get("x") is not None:
+            xl = ajustar(np.array(r["x"], dtype=float).reshape(1, -1))
+            el, vl = avaliar_lote(xl)
+            if r["status"] == "otimo":
+                busca["vistos"].add(xl[0].tobytes())
+            melhorou = bool(ganha(el, vl, E[i0:i0 + 1], V[i0:i0 + 1])[0]) and \
+                not (el[0] == E[i0] and vl[0] == V[i0])
+            if melhorou:
+                pior = ordem_pop(E, V)[-1]
+                X[pior], E[pior], V[pior] = xl[0], el[0], vl[0]
+                busca["melhoraram"] += 1
+        taxa = ganho(antes, situacao()) / max(1e-9, plan.tempo() - t0)
+        # Enquanto a busca local rende mais (por segundo) que a evolucao, ela
+        # ganha mais iteracoes; senao volta a ser curta.
+        if melhorou and taxa > busca["taxa_de"]:
+            busca["iter"] = min(2 * busca["iter"], 160)
+        else:
+            busca["iter"] = 10
+        log("busca local %d (%s): %s, melhor %r -> %r, %.1f s" % (
+            busca["feitas"], r.get("metodo", "GRG"), r["status"], antes[1], melhor["f"], plan.tempo() - t0))
+        # Sem melhora (ou o GRG ja convergiu): outra busca so depois de a
+        # evolucao melhorar de forma significativa.
+        busca.update(taxa=taxa, t_fim=plan.tempo(), ref=situacao(),
+                     inutil=not melhorou or r["status"] == "otimo")
         return False
 
-    kw = dict(bounds=list(zip(P.lb.tolist(), P.ub.tolist())), maxiter=max_ger, init=pop,
-              tol=convergencia, polish=False, updating="deferred", vectorized=True,
-              callback=callback, constraints=restricoes)
-    if inteiras.any():
-        kw["integrality"] = inteiras
-    try:
-        import inspect
-        params = inspect.signature(scipy_opt.differential_evolution).parameters
-        if semente:
-            kw["rng" if "rng" in params else "seed"] = semente
-    except Exception:
-        pass
+    def quer_buscar(t, convergiu):
+        """Chama a busca local? Quando a populacao convergiu ou empacou, ou
+        quando a ultima busca rendeu mais que a evolucao desde entao."""
+        if not hibrido or X[ordem_pop(E, V)[0]].tobytes() in busca["vistos"]:
+            return False
+        if busca["inutil"] and melhor["ger"] <= busca["ger_fim"]:
+            return False
+        if convergiu:
+            return True
+        if estado["ger"] - busca["ger_fim"] < ESPERA:
+            return False
+        busca["taxa_de"] = ganho(busca["ref"], situacao()) / max(1e-9, t - busca["t_fim"])
+        empacou = estado["ger"] - melhor["ger"] >= ESPERA
+        return empacou or busca["taxa"] is None or busca["taxa"] > busca["taxa_de"]
 
     interrompido = False
     t_de = plan.tempo()
+    busca.update(t_fim=t_de, ref=situacao())
     try:
-        res = scipy_opt.differential_evolution(energia, **kw)
-        if estado["motivo"] is None:
-            estado["motivo"] = ("a população convergiu" if res.success
-                                else "limite de gerações" if estado["ger"] >= max_ger else str(res.message))
+        while True:
+            estado["ger"] += 1
+            # Mutacao current-to-pbest/1 com F e CR proprios de cada ponto (jDE)
+            ordem = ordem_pop(E, V)
+            Fn = np.where(rng.random(S) < 0.1, 0.1 + 0.9 * rng.random(S), Fp)
+            CRn = np.where(rng.random(S) < 0.1, rng.random(S), CRp)
+            pb = ordem[rng.integers(0, p_melhores, S)]
+            r1 = (linhas + rng.integers(1, S, S)) % S
+            r2 = (linhas + rng.integers(1, S, S)) % S
+            for _ in range(100):
+                igual = r2 == r1
+                if not igual.any():
+                    break
+                r2[igual] = (linhas[igual] + rng.integers(1, S, int(igual.sum()))) % S
+            Vt = X + Fn[:, None] * (X[pb] - X) + Fn[:, None] * (X[r1] - X[r2])
+            Vt = np.where(Vt < P.lb, 0.5 * (X + P.lb), Vt)
+            Vt = np.where(Vt > P.ub, 0.5 * (X + P.ub), Vt)
+            cruza = rng.random((S, n)) < CRn[:, None]
+            cruza[linhas, rng.integers(0, n, S)] = True
+            U = ajustar(np.where(cruza, Vt, X))
+            Eu, Vu = avaliar_lote(U)
+            troca = ganha(Eu, Vu, E, V)
+            X[troca], E[troca], V[troca] = U[troca], Eu[troca], Vu[troca]
+            Fp[troca], CRp[troca] = Fn[troca], CRn[troca]
+            if reparar is not None and conserto["pontos"] and conserto["avals"]:
+                razao = (conserto["t"] / conserto["pontos"]) / (conserto["t_aval"] / conserto["avals"])
+                if razao > 0.2:
+                    conserto["voltas"] = max(1, conserto["voltas"] // 2)
+                elif razao < 0.05:
+                    conserto["voltas"] = min(30, conserto["voltas"] * 2)
+                conserto.update(t=0.0, pontos=0, t_aval=0.0, avals=0)
+
+            plan.progresso(iter=estado["ger"], f=melhor["f"], x=melhor["x"].tolist(),
+                           texto="evolutivo, geração %d" % estado["ger"])
+            t = plan.tempo()
+            if tempo_de and t > tempo_de:
+                estado["motivo"] = "tempo máximo atingido" if tempo_de == tempo_max else \
+                    "80% do tempo máximo (o resto fica para o polimento)"
+                break
+            if estado["ger"] >= max_ger:
+                estado["motivo"] = "limite de gerações"
+                break
+            if sem_melhora and t - melhor["t"] > sem_melhora:
+                estado["motivo"] = "%.0f s sem melhora" % sem_melhora
+                break
+            convergiu = False
+            if convergencia and (V <= tol_viol).all() and np.isfinite(E).all():
+                convergiu = float(np.std(E)) <= convergencia * abs(float(np.mean(E)))
+            if quer_buscar(t, convergiu):
+                if busca_local():
+                    interrompido = True
+                    estado["motivo"] = "interrompido pelo usuário"
+                    break
+                continue
+            if convergiu:
+                estado["motivo"] = "a população convergiu"
+                break
     except Parada:
         interrompido = True
         estado["motivo"] = "interrompido pelo usuário"
-    log("evolutivo: %d gerações, população %d, %.1f s, melhor f=%r viol=%.3g (%s)"
-        % (estado["ger"], S, plan.tempo() - t_de, melhor["f"], melhor["viol"], estado["motivo"]))
+    log("evolutivo: %d gerações, população %d, %d buscas locais (%d melhoraram), %.1f s, "
+        "melhor f=%r viol=%.3g (%s)%s" % (estado["ger"], S, busca["feitas"], busca["melhoraram"],
+                                          plan.tempo() - t_de, melhor["f"], melhor["viol"], estado["motivo"],
+                                          "; conserto com %d voltas" % conserto["voltas"] if reparar else ""))
 
     base = {"x": melhor["x"], "f": melhor["f"], "viol": melhor["viol"], "ok": False,
             "mensagem": "evolutivo: %s" % estado["motivo"], "rotulo": "Evolutivo",
             "iteracoes": estado["ger"], "interrompido": interrompido}
-    candidatos = [base]
     polido = None
+    candidato = None
     restante = tempo_max - plan.tempo() if tempo_max else 0.0
-    if polir and not interrompido and (not tempo_max or restante > 0) and not inteiras.all():
+    if hibrido and not interrompido and (not tempo_max or restante > 0):
         # Termina com o GRG (SLSQP) a partir do melhor ponto, com as inteiras fixas.
-        P2 = copy.copy(P)
-        P2.lb, P2.ub = P.lb.copy(), P.ub.copy()
-        xi = melhor["x"].copy()
-        if inteiras.any():
-            xi[inteiras] = np.round(xi[inteiras])
-            P2.lb[inteiras] = xi[inteiras]
-            P2.ub[inteiras] = xi[inteiras]
-        P2.inteiras = []
-        P2.x0 = np.clip(xi, P2.lb, P2.ub)
-        op2 = dict(op, tempo_max=(plan.tempo() + restante) if tempo_max else 0,
+        x_ini = melhor["x"] if melhor["viol"] <= tol_viol else X[ordem_pop(E, V)[0]]
+        P2 = _fixar_inteiras(P, x_ini, inteiras, np)
+        # Mesma escala da busca local: com "auto", o GRG tentaria de novo com o
+        # objetivo cru quando o ponto ja e otimo (nao sai do lugar).
+        op2 = dict(op, tempo_max=tempo_max or 0, escala_objetivo=escala_ls, _passo_inicial=0.3,
                    _texto="polindo com o GRG: ")
         try:
             polido = resolver_slsqp(P2, plan, op2, np, scipy_opt)
-        except Parada:
+        except ErroPlanilha as e:
+            log("polimento: erro na planilha (%s)" % e)
             polido = None
+        if polido is not None and polido.get("status") == "interrompido":
             interrompido = True
         if polido is not None and polido.get("x") is not None:
             xp = np.array(polido["x"], dtype=float)
             yp = plan.aval(xp)
             if all(np.isfinite(yp[k]) for k in P.y_usados):
-                candidatos.append({"x": xp, "f": P.objetivo(yp), "viol": P.violacao(xp, yp),
-                                   "ok": polido["status"] == "otimo", "mensagem": polido.get("mensagem", ""),
-                                   "rotulo": "Evolutivo + " + polido.get("metodo", "SLSQP"),
-                                   "iteracoes": polido.get("iteracoes", 0), "interrompido": False})
+                candidato = {"x": xp, "f": P.objetivo(yp), "viol": P.violacao(xp, yp),
+                             "ok": polido["status"] == "otimo", "mensagem": polido.get("mensagem", ""),
+                             "rotulo": "Evolutivo + " + polido.get("metodo", "SLSQP"),
+                             "iteracoes": polido.get("iteracoes", 0), "interrompido": False}
 
-    def chave(r):
-        if r["viol"] <= tol_viol:
-            return (0, P.sinal * r["f"] if P.sinal else 0.0)
-        return (1, r["viol"])
-
-    escolhido = min(candidatos, key=chave)
+    # O polido fica se cumprir as restricoes e nao for pior (empate: o polido,
+    # que passou pelo teste de otimo do GRG). "Pior" com folga da precisao:
+    # o ponto do evolutivo pode ganhar uns 1e-7 so por usar a tolerancia das
+    # restricoes.
+    escolhido = base
+    if candidato is not None:
+        if candidato["viol"] <= tol_viol:
+            if base["viol"] > tol_viol or base["f"] is None or not P.sinal or \
+                    P.sinal * (candidato["f"] - base["f"]) <= max(1e-9, tol_viol) * max(1.0, abs(base["f"])):
+                escolhido = candidato
+        elif base["viol"] > tol_viol and candidato["viol"] < base["viol"]:
+            escolhido = candidato
     if escolhido is not base and escolhido["ok"]:
         status = "otimo"
     elif interrompido:
@@ -656,8 +995,11 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
         status = "limite_iteracoes"
     else:
         status = "parou"
-    tentou = "evolutivo: %d gerações de %d pontos, %s, melhor objetivo %s" % (
-        estado["ger"], S, estado["motivo"], "%.10g" % melhor["f"] if melhor["f"] is not None else "-")
+    tentou = "evolutivo: %d gerações de %d pontos" % (estado["ger"], S)
+    if busca["feitas"]:
+        tentou += ", %d buscas locais com o GRG (%d melhoraram)" % (busca["feitas"], busca["melhoraram"])
+    tentou += ", %s, melhor objetivo %s" % (estado["motivo"],
+                                           "%.10g" % melhor["f"] if melhor["f"] is not None else "-")
     if melhor["viol"] > tol_viol:
         tentou += " (sem ponto que cumpra todas as restrições; violação %.3g)" % melhor["viol"]
     if polido is not None:
@@ -667,7 +1009,8 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
         mensagem = "o evolutivo não achou um ponto que cumpra todas as restrições (%s)" % estado["motivo"]
     return {"status": status, "x": np.asarray(escolhido["x"], dtype=float).tolist(), "mensagem": mensagem,
             "metodo": escolhido["rotulo"], "iteracoes": estado["ger"] + (polido or {}).get("iteracoes", 0),
-            "geracoes": estado["ger"], "populacao": S, "objetivo_inicial": f0, "tentativas": tentou}
+            "geracoes": estado["ger"], "populacao": S, "buscas_locais": busca["feitas"],
+            "objetivo_inicial": f0, "tentativas": tentou}
 
 
 def limpar_limites(P, r, y_de, tol_viol, np, tol=1e-9):

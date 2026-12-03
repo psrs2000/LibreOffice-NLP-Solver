@@ -604,8 +604,10 @@ class JanelaOpcoes(object):
                          Text=str(self.opcoes.get(chave, "")))
             y += 16
         self._modelo("CheckBox", "c_polir", 14, y + 1, L - 22, 10,
-                     Label="Polir no fim com o GRG (SLSQP), com as inteiras fixas",
-                     HelpText="Depois da busca evolutiva, refina o melhor ponto com o método não linear.",
+                     Label="Refinar com o GRG durante e no fim (inteiras fixas)",
+                     HelpText="Quando a evolução empaca, roda uma busca local curta com o GRG a partir "
+                              "do melhor ponto, e no fim refina o melhor ponto. Desmarque para modelos "
+                              "sem derivada (SE, PROCV, ARRED...).",
                      State=1 if self.opcoes.get("polir", True) else 0)
         y += 16
         self._modelo("FixedText", "nota", 8, y, L - 16, 20, MultiLine=True,

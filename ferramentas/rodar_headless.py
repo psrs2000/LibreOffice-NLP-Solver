@@ -81,7 +81,7 @@ def copiar_extensao(pasta_macros):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("planilhas", nargs="+")
-    ap.add_argument("--metodo", choices=("auto", "lp", "slsqp"), default="auto")
+    ap.add_argument("--metodo", choices=("auto", "lp", "slsqp", "evolutivo"), default="auto")
     ap.add_argument("--escala", choices=("auto", "asinh", "nenhuma"), help="escala do objetivo (SLSQP)")
     ap.add_argument("--passo", type=float, help="passo relativo da diferenca finita (padrao 1e-6)")
     ap.add_argument("--max-iter", type=int)
@@ -92,6 +92,8 @@ def main():
     ap.add_argument("--salvar-em", help="pasta onde salvar uma copia da planilha depois do solve")
     ap.add_argument("--soffice", help="caminho do soffice")
     ap.add_argument("--saida", help="pasta para os relatorios (padrao: ao lado da planilha)")
+    ap.add_argument("--opcoes", metavar="JSON",
+                    help='outras opcoes do solve, ex.: \'{"populacao": 50, "semente": 7, "polir": false}\'')
     args = ap.parse_args()
 
     opcoes = {"metodo": args.metodo, "manter": args.manter}
@@ -99,6 +101,8 @@ def main():
                          ("max_iter", args.max_iter), ("tempo_max", args.tempo_max)):
         if valor is not None:
             opcoes[chave] = valor
+    if args.opcoes:
+        opcoes.update(json.loads(args.opcoes))
 
     soffice = achar_soffice(args.soffice)
     perfil = tempfile.mkdtemp(prefix="nlpsolver_perfil_")
