@@ -116,13 +116,17 @@ gradiente por diferença finita escrevendo uma célula por vez), no Linux:
 | Ração | SLSQP | 11 | 124 | 0,1 s | 1,48782 (concorda) |
 | Carteira, B1 fixo em −1, objetivo cru | SLSQP | 24–67 | 4.000–12.700 | 28–93 s | **falha** (busca linear) e termina inviável |
 | Carteira, B1 fixo em −1, **`asinh(objetivo)`** | SLSQP | 29 | 5.517 | 37 s | **converge**: 86,27 → **1243,3**, restrições OK, 16 ativos |
+| Carteira **como salva (B1 = 0)**, objetivo cru | SLSQP | — | — | — | **falha**: para em 3937,92 |
+| Carteira **como salva (B1 = 0)**, **`asinh(objetivo)`**, passo 1e-6 | SLSQP | 60 | 11.840 | 94 s | **converge**: 86,27 → **8191,46**, restrições OK, 38 ativos |
 
-**Estimativa para o Windows:** o solve da carteira que convergiu tem ~5.460
-avaliações de diferença finita (4,0 ms cada) e ~60 avaliações completas
-(10,7 ms cada). Dá cerca de **22 s de planilha**, mais 0,7 s de partida do
-Python e menos de 0,5 s de canal: **20–25 s no total**. A ração leva poucos
-milissegundos de planilha, e a partida do Python (0,6 s) passa a ser o
-maior custo.
+O modelo como está salvo (B1 entre 0 e 0, portanto B1 = 0) é o correto: B1
+é resultado da otimização. A referência da carteira é **8191,46**.
+
+**Estimativa para o Windows:** o solve da carteira tem ~11.700 avaliações
+de diferença finita (4,0 ms cada) e ~60 avaliações completas (10,7 ms
+cada). Dá cerca de **48 s de planilha**, mais 0,7 s de partida do Python e
+menos de 1 s de canal. A ração leva poucos milissegundos de planilha, e a
+partida do Python (0,6 s) passa a ser o maior custo.
 
 ## Conclusões para a fase 2
 
@@ -158,17 +162,15 @@ maior custo.
    15·n = 2.925 pontos leva cerca de 32 s. Ele só serve com população pequena
    ou como complemento do método por gradiente.
 
-## Observações sobre os casos de referência (para confirmar)
+## Observações sobre os casos de referência
 
 * **Ração:** os valores salvos na planilha (custo 1,483) violam a restrição
   de energia metabolizável (2755 < 2800). O ótimo viável é **1,487816**, e a
   extração linear e o SLSQP concordam.
 * **Carteira:** o modelo salvo no `.xlsx` limita B1:GN1 entre as linhas 3 e
-  2. Para B1 (IBOV), as duas são 0, o que obriga B1 = 0. Só que a planilha
-  está com B1 = −1, como um short fixo, que é o que o
-  `optimize_portfolio_with_shorts` do `optimizer.py` faz. Com B1 = 0, o
-  objetivo salta para 3938 e o SLSQP não sai do lugar. Com B1 fixo em −1, ele
-  converge para 1243,3. Falta confirmar qual das duas é a intenção, porque
-  isso define a resposta de referência.
+  2. Para B1 (IBOV), as duas são 0, o que obriga B1 = 0. Isso foi confirmado
+  como a intenção (B1 é resultado da otimização), então a referência é
+  **8191,46**, com o objetivo em `asinh`. Sem o `asinh`, o SLSQP para em
+  3937,92. (O 1243,3 da tabela acima era com B1 fixo em −1, caso descartado.)
 * As duas planilhas **não estão no repositório**, porque ele é público e a da
   carteira tem dados pessoais. O `.gitignore` bloqueia `*.xlsx` e `*.ods`.

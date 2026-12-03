@@ -28,10 +28,28 @@ linhas de texto.
   planilha de carteira de ações (`.xlsx`, não linear, 195 variáveis). As
   planilhas ficam fora do repositório.
 
+## Como experimentar agora
+
+Baixe [`dist/solver-nlp.oxt`](dist/solver-nlp.oxt), instale em
+**Ferramentas → Gerenciador de extensões** e use o menu **Solver NLP** numa
+planilha que tenha um modelo do Solver salvo. Precisa de um Python com SciPy
+(`py -m pip install scipy`). Detalhes em [extensao/README.md](extensao/README.md).
+
 ## Fases
 
 | Fase | Situação | Conteúdo |
 |---|---|---|
 | [1](fase1/README.md) | concluída (medida no Windows) | Medição do custo de recálculo e do canal de texto, antes de construir a janela |
-| 2 | próxima | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes, NLP com SciPy |
-| 3 | — | Janela do solver e opções |
+| [2](extensao/README.md) | pronta, falta testar no Windows | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
+| 3 | próxima | Janela do solver, progresso, botão Parar e opções |
+
+## Estrutura do repositório
+
+```
+extensao/        a extensão (.oxt) e o programa externo com SciPy
+dist/            a extensão pronta para instalar
+construir_oxt.py gera dist/solver-nlp.oxt a partir de extensao/
+ferramentas/     rodar_headless.py: resolve planilhas sem abrir a janela (testes)
+testes/          testes do programa externo e do protocolo, sem LibreOffice
+fase1/           medição do recálculo (Fase 1)
+```

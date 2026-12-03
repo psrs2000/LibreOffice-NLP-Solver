@@ -1,0 +1,452 @@
+# -*- coding: utf-8 -*-
+"""
+Leitura do modelo do Solver salvo na planilha.
+
+O Solver do Excel e o do LibreOffice guardam o modelo em nomes ocultos da
+folha: solver_adj (celulas variaveis), solver_opt (objetivo), solver_typ
+(1 max, 2 min, 3 valor), solver_val, solver_num e, para cada restricao i,
+solver_lhsi / solver_reli / solver_rhsi (rel: 1 <=, 2 =, 3 >=, 4 inteiro,
+5 binario, 6 todos diferentes).
+
+O resultado e um Modelo pronto para o solver:
+  * x: as celulas variaveis (vetor de n numeros) e seus limites lb/ub;
+  * y: as celulas lidas a cada avaliacao (objetivo e o que as restricoes
+    precisam), m numeros;
+  * linhas: cada elemento de cada restricao vira uma linha "a REL b", onde
+    a e b sao fontes: ("x", j), ("y", k) ou ("c", valor constante).
+Restricoes que so envolvem variaveis e constantes viram limites (lb/ub).
+
+So biblioteca padrao: roda no Python do LibreOffice.
+"""
+
+import math
+import re
+
+RELACOES = {1: "<=", 2: "=", 3: ">=", 4: "inteiro", 5: "binario", 6: "todos diferentes"}
+MOTORES = {1: "GRG Nao Linear", 2: "LP Simplex", 3: "Evolutivo"}
+SENTIDOS = {1: "max", 2: "min", 3: "valor"}
+
+FLAG_FORMULA = 16  # com.sun.star.sheet.CellFlags.FORMULA
+
+
+class ErroModelo(Exception):
+    """Problema no modelo salvo, com mensagem para o usuario."""
+
+
+# ---------------------------------------------------------------------------
+# Conjuntos de celulas
+# ---------------------------------------------------------------------------
+
+class Celulas(object):
+    """Uma ou mais areas retangulares, tratadas como um vetor (linha a linha)."""
+
+    def __init__(self, areas):
+        self.areas = list(areas)
+        self.formas = []
+        for a in self.areas:
+            ra = a.getRangeAddress()
+            self.formas.append((ra.EndRow - ra.StartRow + 1, ra.EndColumn - ra.StartColumn + 1))
+        self.n = sum(r * c for r, c in self.formas)
+        self._celulas = None
+        self._coords = None
+
+    @property
+    def nome(self):
+        return ";".join(a.AbsoluteName for a in self.areas)
+
+    def ler_bruto(self):
+        saida = []
+        for a in self.areas:
+            for linha in a.getDataArray():
+                saida.extend(linha)
+        return saida
+
+    def ler(self):
+        """Valores numericos; texto, vazio ou erro viram NaN."""
+        saida = []
+        for a in self.areas:
+            for linha in a.getDataArray():
+                for v in linha:
+                    saida.append(v if isinstance(v, float) else float("nan"))
+        return saida
+
+    def escrever(self, valores):
+        i = 0
+        for a, (nl, nc) in zip(self.areas, self.formas):
+            bloco = []
+            for _ in range(nl):
+                bloco.append(tuple(float(v) for v in valores[i:i + nc]))
+                i += nc
+            a.setDataArray(tuple(bloco))
+
+    def celula(self, k):
+        if self._celulas is None:
+            self._celulas = []
+            for a, (nl, nc) in zip(self.areas, self.formas):
+                for r in range(nl):
+                    for c in range(nc):
+                        self._celulas.append(a.getCellByPosition(c, r))
+        return self._celulas[k]
+
+    def coordenadas(self):
+        if self._coords is None:
+            out = []
+            for a in self.areas:
+                ra = a.getRangeAddress()
+                for r in range(ra.StartRow, ra.EndRow + 1):
+                    for c in range(ra.StartColumn, ra.EndColumn + 1):
+                        out.append((ra.Sheet, c, r))
+            self._coords = out
+        return self._coords
+
+    def nomes_celulas(self):
+        out = []
+        for a, (nl, nc) in zip(self.areas, self.formas):
+            for r in range(nl):
+                for c in range(nc):
+                    out.append(a.getCellByPosition(c, r).AbsoluteName)
+        return out
+
+    def tem_formula(self):
+        for a in self.areas:
+            try:
+                if len(a.queryContentCells(FLAG_FORMULA).getRangeAddresses()) > 0:
+                    return True
+            except Exception:
+                return True
+        return False
+
+
+def _separar_referencias(texto):
+    partes, atual, aspas = [], "", False
+    for ch in texto:
+        if ch == "'":
+            aspas = not aspas
+        if not aspas and ch in ";,~":
+            partes.append(atual)
+            atual = ""
+        else:
+            atual += ch
+    partes.append(atual)
+    return [p.strip() for p in partes if p.strip()]
+
+
+_RE_FOLHA = re.compile(r"^\$?(?:'((?:[^']|'')+)'|([^'.!:$][^.!:]*))[.!](.+)$")
+_RE_FOLHA_FIM = re.compile(r":\$?(?:'(?:[^']|'')+'|[^'.!:$][^.!:]*)[.!]")
+
+
+def _area_por_texto(doc, texto, folha_padrao):
+    s = texto.strip()
+    if s.startswith("="):
+        s = s[1:]
+    folha = folha_padrao
+    m = _RE_FOLHA.match(s)
+    if m:
+        nome = m.group(1).replace("''", "'") if m.group(1) else m.group(2)
+        if not doc.Sheets.hasByName(nome):
+            return None
+        folha = doc.Sheets.getByName(nome)
+        s = m.group(3)
+    s = _RE_FOLHA_FIM.sub(":", s).replace("$", "")
+    if not re.match(r"^[A-Za-z]{1,3}\d+(:[A-Za-z]{1,3}\d+)?$", s):
+        return None
+    try:
+        return folha.getCellRangeByName(s)
+    except Exception:
+        return None
+
+
+def _resolver_celulas(doc, nomeado, folha_padrao):
+    if nomeado is None:
+        return None
+    try:
+        r = nomeado.getReferredCells()
+        if r is not None:
+            return Celulas([r])
+    except Exception:
+        pass
+    areas = []
+    for parte in _separar_referencias(nomeado.getContent()):
+        a = _area_por_texto(doc, parte, folha_padrao)
+        if a is None:
+            return None
+        areas.append(a)
+    return Celulas(areas) if areas else None
+
+
+def _numero(texto):
+    if texto is None:
+        return None
+    t = texto.strip().lstrip("=").strip()
+    for cand in (t, t.replace(",", ".")):
+        try:
+            return float(cand)
+        except ValueError:
+            pass
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Modelo
+# ---------------------------------------------------------------------------
+
+class Restricao(object):
+    def __init__(self, indice, lhs, rel, rhs_celulas, rhs_const, rhs_texto):
+        self.indice = indice
+        self.lhs = lhs
+        self.rel = rel
+        self.rhs_celulas = rhs_celulas
+        self.rhs_const = rhs_const
+        self.rhs_texto = rhs_texto
+        self.e_limite = False
+
+    def descricao(self):
+        if self.rel in (4, 5, 6):
+            rhs = ""
+        elif self.rhs_celulas is not None:
+            rhs = self.rhs_celulas.nome
+        else:
+            rhs = repr(self.rhs_const)
+        tipo = "limite de variavel" if self.e_limite else (
+            "restricao" if self.rel in (1, 2, 3) else "tipo de variavel")
+        return "%s %s %s   [%s]" % (self.lhs.nome, RELACOES.get(self.rel, "?"), rhs, tipo)
+
+
+class Modelo(object):
+    """Modelo do Solver pronto para resolver (ver docstring do modulo)."""
+
+    def descrever(self):
+        L = []
+        L.append("Folha do modelo: %s" % self.folha)
+        obj = self.objetivo.nome if self.objetivo is not None else "(nenhuma)"
+        alvo = " = %r" % self.valor_alvo if self.sentido == "valor" else ""
+        L.append("Objetivo: %s %s%s" % (self.sentido, obj, alvo))
+        L.append("Variaveis: %s  (n = %d)" % (self.variaveis.nome, self.n))
+        L.append("Metodo salvo: %s; nao negativas: %s; supor linear: %s"
+                 % (MOTORES.get(self.motor, "?%s" % self.motor),
+                    "sim" if self.nao_negativo else "nao", "sim" if self.linear else "nao"))
+        L.append("Restricoes (%d):" % len(self.restricoes))
+        for r in self.restricoes:
+            L.append("  %2d) %s" % (r.indice, r.descricao()))
+        if self.inteiras:
+            L.append("Variaveis inteiras: %d" % len(self.inteiras))
+        L.append("Celulas lidas por avaliacao: %d; linhas de restricao: %d" % (self.m, len(self.linhas)))
+        return L
+
+    def para_solver(self):
+        """Descricao do problema para o programa externo (so numeros e indices)."""
+        return {
+            "n": self.n, "m": self.m, "x0": self.x0,
+            "lb": self.lb, "ub": self.ub,
+            "obj": self.obj_indice, "sentido": self.sentido, "alvo": self.valor_alvo,
+            "linhas": [{"rel": l["rel"], "a": l["a"], "b": l["b"]} for l in self.linhas],
+            "inteiras": sorted(self.inteiras),
+            "linear": self.linear, "motor": self.motor,
+            "nomes_x": self.nomes_x, "nomes_y": self.nomes_y,
+            "origem_linhas": [l["origem"] for l in self.linhas],
+        }
+
+
+def _folha_do_modelo(doc):
+    folhas = []
+    for i in range(doc.Sheets.getCount()):
+        f = doc.Sheets.getByIndex(i)
+        if f.NamedRanges.hasByName("solver_adj"):
+            folhas.append(f)
+    try:
+        ativa = doc.getCurrentController().getActiveSheet()
+        for f in folhas:
+            if f.Name == ativa.Name:
+                return f
+    except Exception:
+        pass
+    if folhas:
+        return folhas[0]
+    if doc.NamedRanges.hasByName("solver_adj"):
+        try:
+            return doc.getCurrentController().getActiveSheet()
+        except Exception:
+            return doc.Sheets.getByIndex(0)
+    raise ErroModelo("Nenhum modelo do Solver encontrado nesta planilha (falta o nome "
+                     "oculto 'solver_adj'). Defina o modelo no Solver e salve o arquivo.")
+
+
+def ler_modelo(doc):
+    folha = _folha_do_modelo(doc)
+    globais = doc.NamedRanges
+
+    def obter(nome):
+        if folha.NamedRanges.hasByName(nome):
+            return folha.NamedRanges.getByName(nome)
+        if globais.hasByName(nome):
+            return globais.getByName(nome)
+        return None
+
+    def texto(nome):
+        x = obter(nome)
+        return x.getContent() if x is not None else None
+
+    def inteiro(nome, padrao):
+        v = _numero(texto(nome))
+        return int(v) if v is not None else padrao
+
+    m = Modelo()
+    m.folha = folha.Name
+    m.variaveis = _resolver_celulas(doc, obter("solver_adj"), folha)
+    if m.variaveis is None:
+        raise ErroModelo("Nao consegui interpretar as celulas variaveis: %r" % texto("solver_adj"))
+    m.objetivo = _resolver_celulas(doc, obter("solver_opt"), folha)
+    if m.objetivo is not None and m.objetivo.n != 1:
+        raise ErroModelo("A celula do objetivo deve ser uma so: %s" % m.objetivo.nome)
+    m.sentido = SENTIDOS.get(inteiro("solver_typ", 1), "max")
+    m.valor_alvo = _numero(texto("solver_val")) or 0.0
+    if m.objetivo is None:
+        m.sentido = "nenhum"
+    m.motor = inteiro("solver_eng", 1)
+    m.nao_negativo = inteiro("solver_neg", 1) == 1
+    m.linear = inteiro("solver_lin", 2) == 1 or m.motor == 2
+    m.avisos = []
+
+    # Variaveis: nao podem ter formula; vazio conta como 0.
+    if m.variaveis.tem_formula():
+        raise ErroModelo("Ha formulas nas celulas variaveis (%s). Elas devem conter so numeros."
+                         % m.variaveis.nome)
+    bruto = m.variaveis.ler_bruto()
+    m.vazias = [k for k, v in enumerate(bruto) if v == "" or v is None]
+    texto_x = [k for k, v in enumerate(bruto) if isinstance(v, str) and v != ""]
+    if texto_x:
+        raise ErroModelo("Ha texto nas celulas variaveis (%s)." % m.variaveis.nomes_celulas()[texto_x[0]])
+    m.x0 = [v if isinstance(v, float) else 0.0 for v in bruto]
+    m.n = m.variaveis.n
+    m.nomes_x = m.variaveis.nomes_celulas()
+
+    num = inteiro("solver_num", 0)
+    m.restricoes = []
+    for i in range(1, num + 1):
+        lhs = _resolver_celulas(doc, obter("solver_lhs%d" % i), folha)
+        rel = inteiro("solver_rel%d" % i, 0)
+        if lhs is None:
+            raise ErroModelo("Restricao %d: nao consegui ler o lado esquerdo (%r)."
+                             % (i, texto("solver_lhs%d" % i)))
+        rhs_cel, rhs_const, rhs_txt = None, None, None
+        if rel in (1, 2, 3):
+            rhs_nome = obter("solver_rhs%d" % i)
+            rhs_txt = rhs_nome.getContent() if rhs_nome is not None else None
+            rhs_cel = _resolver_celulas(doc, rhs_nome, folha)
+            if rhs_cel is None:
+                rhs_const = _numero(rhs_txt)
+                if rhs_const is None:
+                    raise ErroModelo("Restricao %d: lado direito nao suportado (%r). Use um numero "
+                                     "ou uma referencia a celulas." % (i, rhs_txt))
+        elif rel not in (4, 5, 6):
+            raise ErroModelo("Restricao %d: tipo de relacao desconhecido (%r)." % (i, rel))
+        m.restricoes.append(Restricao(i, lhs, rel, rhs_cel, rhs_const, rhs_txt))
+
+    _montar(m)
+    return m
+
+
+def _montar(m):
+    """Monta limites, saidas (y) e linhas de restricao a partir das restricoes."""
+    pos_x = {c: j for j, c in enumerate(m.variaveis.coordenadas())}
+    n = m.n
+    lb = [-math.inf] * n
+    ub = [math.inf] * n
+    lb_explicito = [False] * n
+    inteiras = set()
+
+    saidas, deslocamento = [], {}
+
+    def saida(celulas):
+        if celulas.nome not in deslocamento:
+            deslocamento[celulas.nome] = sum(c.n for c in saidas)
+            saidas.append(celulas)
+        base = deslocamento[celulas.nome]
+        return [("y", base + k) for k in range(celulas.n)]
+
+    if m.objetivo is not None:
+        saida(m.objetivo)
+        m.obj_indice = 0
+    else:
+        m.obj_indice = None
+
+    def fontes_lhs(celulas):
+        coords = celulas.coordenadas()
+        if all(c in pos_x for c in coords):
+            return [("x", pos_x[c]) for c in coords]
+        return saida(celulas)
+
+    def fontes_rhs(r, quantos):
+        if r.rhs_celulas is None:
+            return [("c", r.rhs_const)] * quantos
+        cel = r.rhs_celulas
+        coords = cel.coordenadas()
+        if cel.tem_formula():
+            fontes = saida(cel)
+        elif any(c in pos_x for c in coords):
+            valores = cel.ler()
+            fontes = [("x", pos_x[c]) if c in pos_x else ("c", v) for c, v in zip(coords, valores)]
+        else:
+            fontes = [("c", v) for v in cel.ler()]
+        if len(fontes) == 1:
+            fontes = fontes * quantos
+        if len(fontes) != quantos:
+            raise ErroModelo("Restricao %d: os dois lados tem tamanhos diferentes (%d e %d celulas)."
+                             % (r.indice, quantos, len(fontes)))
+        for f in fontes:
+            if f[0] == "c" and (f[1] is None or math.isnan(f[1])):
+                raise ErroModelo("Restricao %d: o lado direito tem celula vazia ou com texto (%s)."
+                                 % (r.indice, cel.nome))
+        return fontes
+
+    linhas = []
+    for r in m.restricoes:
+        if r.rel in (4, 5):
+            coords = r.lhs.coordenadas()
+            if not all(c in pos_x for c in coords):
+                raise ErroModelo("Restricao %d: 'inteiro'/'binario' so vale para celulas variaveis."
+                                 % r.indice)
+            for c in coords:
+                j = pos_x[c]
+                inteiras.add(j)
+                if r.rel == 5:
+                    lb[j] = max(lb[j], 0.0) if lb_explicito[j] else 0.0
+                    lb_explicito[j] = True
+                    ub[j] = min(ub[j], 1.0)
+            r.e_limite = True
+            continue
+        if r.rel == 6:
+            raise ErroModelo("Restricao %d: 'todos diferentes' ainda nao e suportada." % r.indice)
+        a = fontes_lhs(r.lhs)
+        b = fontes_rhs(r, len(a))
+        if all(f[0] == "x" for f in a) and all(f[0] == "c" for f in b):
+            r.e_limite = True
+            for (_, j), (_, v) in zip(a, b):
+                if r.rel in (1, 2):
+                    ub[j] = min(ub[j], v)
+                if r.rel in (3, 2):
+                    lb[j] = max(lb[j], v) if lb_explicito[j] else v
+                    lb_explicito[j] = True
+            continue
+        rel = RELACOES[r.rel]
+        for k, (fa, fb) in enumerate(zip(a, b)):
+            linhas.append({"rel": rel, "a": list(fa), "b": list(fb),
+                           "origem": "restricao %d, elemento %d" % (r.indice, k + 1)})
+
+    if m.nao_negativo:
+        for j in range(n):
+            if not lb_explicito[j]:
+                lb[j] = 0.0
+    for j in range(n):
+        if lb[j] > ub[j]:
+            raise ErroModelo("A variavel %s tem limite inferior (%g) maior que o superior (%g)."
+                             % (m.nomes_x[j], lb[j], ub[j]))
+
+    m.lb, m.ub, m.inteiras = lb, ub, inteiras
+    m.saidas = saidas
+    m.m = sum(c.n for c in saidas)
+    m.linhas = linhas
+    nomes_y = []
+    for c in saidas:
+        nomes_y.extend(c.nomes_celulas())
+    m.nomes_y = nomes_y

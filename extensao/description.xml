@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<description xmlns="http://openoffice.org/extensions/description/2006"
+             xmlns:d="http://openoffice.org/extensions/description/2006"
+             xmlns:l="http://libreoffice.org/extensions/description/2011"
+             xmlns:xlink="http://www.w3.org/1999/xlink">
+  <identifier value="io.github.psrs2000.nlpsolver"/>
+  <version value="0.2.0"/>
+  <platform value="all"/>
+  <display-name>
+    <name lang="pt-BR">Solver NLP (Fase 2, sem janela)</name>
+    <name lang="en">NLP Solver (Phase 2, no dialog)</name>
+  </display-name>
+  <publisher>
+    <name xlink:href="https://github.com/psrs2000/LibreOffice-NLP-Solver" lang="pt-BR">LibreOffice-NLP-Solver</name>
+  </publisher>
+  <extension-description>
+    <src xlink:href="descricao/pt-BR.txt" lang="pt-BR"/>
+    <src xlink:href="descricao/en.txt" lang="en"/>
+  </extension-description>
+  <dependencies>
+    <l:LibreOffice-minimal-version value="7.0" d:name="LibreOffice 7.0"/>
+  </dependencies>
+</description>
