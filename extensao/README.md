@@ -166,6 +166,7 @@ várias vezes mais lento.
 | Carteira | Linux, **com a janela** (tela virtual) | SLSQP com `asinh` | 61 | 11.912 | **59 s** | **8191,46**, mantida |
 | Carteira | Windows 11, com a janela, **sem os gráficos** (0.3.0) | SLSQP com `asinh` | 69 | 13.891 | 102 s | **8191,46**, mantida |
 | Carteira | Linux, com a janela e os **gráficos à vista** (0.3.1) | SLSQP com `asinh` | 61 | 11.912 | **53 s** | **8191,46**, mantida; janela: 487 atualizações, 0,14 s no total |
+| Carteira | Windows 11, com a janela e **os gráficos** (0.3.1), outro ponto inicial | SLSQP com `asinh` | 74 | 14.478 | **75 s** (72 s de planilha) | **8191,46**, mantida; janela: 663 atualizações, 0,37 s no total |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
@@ -186,7 +187,8 @@ Na versão 0.3.0 os gráficos não eram travados. No Windows, com os gráficos
 da carteira na planilha, o solve fez só 695 avaliações em 5 minutos
 (0,43 s cada) e os números da janela quase não mudavam. Sem os gráficos levou 102 s. O
 mesmo efeito apareceu no Linux com os gráficos à vista (`testar_janela.py
---ver HE10`): 0,3 s por atualização. Com a trava, 53 s.
+--ver HE10`): 0,3 s por atualização. Com a trava, 53 s no Linux e, no
+Windows, 4,9 ms por avaliação, o mesmo custo de sem a janela (Fase 2).
 
 Testes da janela no Linux, com cliques de verdade: Parar aos 10 s
 interrompeu na hora (iteração 9, objetivo 217,6) e "Restaurar" devolveu o
