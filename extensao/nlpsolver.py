@@ -135,7 +135,7 @@ def definir_interativo(ctx, doc):
         _mensagem(ctx, doc, TITULO, "Abra uma planilha do Calc.", "warningbox")
         return
     janela = JanelaModelo(ctx, doc, ao_resolver=lambda: resolver_interativo(
-        ctx, doc, extra={"t_gravar": janela.t_gravar}))
+        ctx, doc, extra={"t_gravar": janela.t_gravar, "nomes_gravados": janela.n_gravados}))
     janela.abrir()
 
 

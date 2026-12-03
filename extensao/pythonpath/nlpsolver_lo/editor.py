@@ -144,6 +144,7 @@ class JanelaModelo(object):
         self.opcoes = dict(self.mt.opcoes)
         self.resultado = None  # "resolver", "gravar" ou "cancelar"
         self.t_gravar = None
+        self.n_gravados = None
         self._acao = None
         self._foco = None
         self._ouvinte = None
@@ -404,7 +405,7 @@ class JanelaModelo(object):
         if self._pendente() and not self._avisar_pendente():
             return
         t = time.perf_counter()
-        M.gravar_texto(self.doc, novo)
+        self.n_gravados = M.gravar_texto(self.doc, novo)
         self.t_gravar = time.perf_counter() - t
         self.mt = novo
         self._acao = como

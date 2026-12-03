@@ -715,34 +715,84 @@ def conferir_opcoes(opcoes):
                 mostrar_numero(minimo), mostrar_numero(maximo)))
             novas[chave] = texto
             continue
-        novas[chave] = str(int(n)) if tipo is int or n == int(n) else repr(n)
+        novas[chave] = _texto_numero(n, tipo)
     return novas, erros
+
+
+def _texto_numero(n, tipo=float):
+    """Numero para gravar num nome, sem expoente (0.000001, como o Excel e o
+    LibreOffice guardam): assim um modelo sem mudancas nao regrava nada."""
+    if tipo is int or n == int(n):
+        return str(int(n))
+    texto = repr(float(n))
+    if "e" not in texto.lower():
+        return texto
+    for casas in range(1, 40):  # a menor quantidade de casas que da o mesmo numero
+        texto = "%.*f" % (casas, n)
+        if float(texto) == n:
+            return texto
+    return repr(n)
 
 
 def gravar_texto(doc, mt):
     """Grava o modelo (ja conferido) nos nomes ocultos da folha, como o
     Solver do Excel e o do LibreOffice. Restricoes antigas que sobraram sao
     apagadas; os outros nomes solver_* (opcoes do Excel ou do LibreOffice)
-    ficam como estavam."""
-    from com.sun.star.table import CellAddress
+    ficam como estavam. Devolve quantos nomes mudaram.
+
+    So mexe nos nomes que mudaram, e com a tela, os graficos e a lista de
+    nomes travados: no Windows, com um grafico a vista, cada nome gravado
+    custava ~0,1 s (2,7 s para o modelo da carteira)."""
+    from .avaliador import destravar_graficos, travar_graficos
     folha = doc.Sheets.getByName(mt.folha)
     nomes = folha.NamedRanges
+    doc.lockControllers()
+    doc.addActionLock()
+    graficos = travar_graficos(doc)
+    try:
+        nomes.addActionLock()
+        travou_nomes = True
+    except Exception:
+        travou_nomes = False
+    try:
+        return _gravar_nomes(folha, nomes, mt)
+    finally:
+        if travou_nomes:
+            try:
+                nomes.removeActionLock()
+            except Exception:
+                pass
+        destravar_graficos(graficos)
+        doc.removeActionLock()
+        doc.unlockControllers()
+
+
+def _gravar_nomes(folha, nomes, mt):
+    from com.sun.star.table import CellAddress
     base = CellAddress()
     base.Sheet = folha.getRangeAddress().Sheet
     base.Column = 0
     base.Row = 0
+    mudou = [0]
 
     def por(nome, conteudo):
         if nomes.hasByName(nome):
             nr = nomes.getByName(nome)
+            ref = nr.getReferencePosition()
+            mesma_base = (ref.Sheet, ref.Column, ref.Row) == (base.Sheet, 0, 0)
+            if mesma_base and nr.getContent() == conteudo:
+                return
             nr.setContent(conteudo)
-            nr.setReferencePosition(base)
+            if not mesma_base:
+                nr.setReferencePosition(base)
         else:
             nomes.addNewByName(nome, conteudo, base, NOME_OCULTO)
+        mudou[0] += 1
 
     def tirar(nome):
         if nomes.hasByName(nome):
             nomes.removeByName(nome)
+            mudou[0] += 1
 
     if mt.objetivo:
         por("solver_opt", mt.objetivo)
@@ -785,3 +835,4 @@ def gravar_texto(doc, mt):
         tirar(n)
     mt.motor_lido = mt.motor
     mt.existia = True
+    return mudou[0]

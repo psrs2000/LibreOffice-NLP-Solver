@@ -580,7 +580,8 @@ def relatorio(r, nome_doc=""):
     if r.get("geracoes"):
         L.append("Evolutivo: %s gerações, população %s" % (r["geracoes"], r.get("populacao", "-")))
     if r.get("t_gravar") is not None:
-        L.append("Tempo para gravar o modelo (janela do modelo): %.2f s" % r["t_gravar"])
+        L.append("Tempo para gravar o modelo (janela do modelo): %.2f s (%s nomes mudaram)"
+                 % (r["t_gravar"], r.get("nomes_gravados", "?")))
     if r.get("t_ate_janela") is not None:
         L.append("Tempo para abrir a janela do solve: %.2f s" % r["t_ate_janela"])
     if "t_ler" in r:

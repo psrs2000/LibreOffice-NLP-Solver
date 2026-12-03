@@ -134,6 +134,12 @@ python.org e do Anaconda/Miniconda.
   define o modelo, e fica aberto para os solves seguintes. O relatório
   mostra separados o tempo para ler o modelo e o tempo para abrir o Python
   (e se ele já estava aberto).
+* **Gravar o modelo** (botão Resolver ou Gravar da janela do modelo): no
+  Windows, com um gráfico à vista, cada nome gravado na planilha custava
+  ~0,1 s (2,7 s na carteira, contra 0,13 s com o gráfico fora da tela).
+  Desde a 0.5.1 só são gravados os nomes que mudaram, com a tela, os
+  gráficos e a lista de nomes travados; o relatório mostra o tempo e
+  quantos nomes mudaram.
 
 Ainda não tem: "todos diferentes".
 
@@ -245,6 +251,7 @@ várias vezes mais lento.
 | Carteira | Linux, com a janela, **0.4.0 × 0.5.0** na mesma máquina, sem pausa | SLSQP com `asinh` | 61 | 11.912 | 0.4.0: 61,1 s e 60,9 s; 0.5.0: 61,4 s | **8191,46** nas duas: a 0.5.0 não ficou mais lenta |
 | Carteira | Linux, 0.5.0, **pausa** aos 6 s e **Continuar** | SLSQP com `asinh` | 61 | 11.912 | 67 s (fora os 4 s de pausa) | **8191,46**: a pausa não muda o caminho do método |
 | Ração | Linux, 0.5.0, **Evolutivo** (população 100, semente 7, tempo máximo 30 s) | evolução diferencial + SLSQP | 850 gerações + 17 | 94.165 | 24 s | **1,4878155** (o LP dá 1,487816) |
+| Carteira | Windows 11, pela janela do modelo (0.5.0), gráfico fora da tela, partindo de 3937,92 | SLSQP com `asinh` | 61 | 11.904 | **59,6 s** (57,2 s de planilha); até começar: 0,16 s (o Python abriu com a janela do modelo) | **8191,46**, mantida |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
