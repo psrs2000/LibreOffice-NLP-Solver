@@ -31,9 +31,10 @@ linhas de texto.
 ## Como experimentar agora
 
 Baixe [`dist/solver-nlp.oxt`](dist/solver-nlp.oxt), instale em
-**Ferramentas → Gerenciador de extensões** e use o menu **Solver NLP** numa
-planilha que tenha um modelo do Solver salvo. Precisa de um Python com SciPy
-(`py -m pip install scipy`). Detalhes em [extensao/README.md](extensao/README.md).
+**Ferramentas → Gerenciador de extensões** e use o menu **Solver NLP** no
+Calc: **Definir o modelo...** abre uma janela como a do Solver do Excel, e
+**Resolver o modelo salvo** resolve o modelo que já está na planilha.
+Precisa de um Python com SciPy (`py -m pip install scipy`). Detalhes em [extensao/README.md](extensao/README.md).
 
 ## Fases
 
@@ -42,7 +43,7 @@ planilha que tenha um modelo do Solver salvo. Precisa de um Python com SciPy
 | [1](fase1/README.md) | concluída (medida no Windows) | Medição do custo de recálculo e do canal de texto, antes de construir a janela |
 | [2](extensao/README.md) | concluída (validada no Windows) | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
 | 3, parte 1 | pronta e testada no Windows (0.3.1) | Janela do solve: progresso, botão Parar, escolha entre manter a solução e restaurar os valores originais |
-| 3, parte 2 | em andamento | Janela do modelo (objetivo, variáveis, restrições, método e opções), como a do Solver do Excel |
+| 3, parte 2 | pronta (0.4.0), falta testar no Windows | Janela do modelo (objetivo, variáveis, restrições e método), como a do Solver do Excel, com seleção das células pelo mouse |
 
 ## Estrutura do repositório
 
@@ -51,7 +52,7 @@ extensao/        a extensão (.oxt) e o programa externo com SciPy
 dist/            a extensão pronta para instalar
 construir_oxt.py gera dist/solver-nlp.oxt a partir de extensao/
 ferramentas/     rodar_headless.py: resolve planilhas sem abrir a janela (testes)
-                 testar_janela.py: testa a janela numa tela virtual (Linux)
+                 testar_janela.py: testa as janelas numa tela virtual (Linux)
 testes/          testes do programa externo e do protocolo, sem LibreOffice
 fase1/           medição do recálculo (Fase 1)
 ```

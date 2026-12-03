@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Teste da janela do solve num LibreOffice VISIVEL, numa tela virtual (Xvfb).
-So para Linux; serve para conferir a janela sem ninguem clicar.
+Teste das janelas (solve e modelo) num LibreOffice VISIVEL, numa tela
+virtual (Xvfb). So para Linux; serve para conferir as janelas sem ninguem
+clicar.
 
 Abre uma copia da planilha, dispara "Resolver o modelo salvo" na thread
 principal do LibreOffice (como o menu faz), tira fotos da tela durante o
@@ -15,8 +16,13 @@ Uso:
 
 Com --clique SEGUNDOS:X,Y (repetivel) o teste clica DE VERDADE com o mouse
 (xdotool) na posicao X,Y da tela depois de tantos segundos, em vez de usar
-os atalhos internos. Sem gerenciador de janelas, o dialogo fica no canto
-superior esquerdo da tela.
+os atalhos internos. Tambem ha --arrastar SEGUNDOS:X1,Y1,X2,Y2, --digitar
+SEGUNDOS:TEXTO e --tecla SEGUNDOS:TECLA. Sem gerenciador de janelas, o
+dialogo fica no canto superior esquerdo da tela.
+
+Com --acao definir, abre a janela do modelo ("Definir o modelo..."); os
+passos internos vao em --editor JSON (ver nlpsolver_lo/editor.py). No fim
+mostra o modelo gravado e, se houve solve, o relatorio.
 """
 import argparse
 import json
@@ -39,8 +45,9 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, AQUI)
 from rodar_headless import achar_soffice, conectar, copiar_extensao, porta_livre  # noqa: E402
 
-MACRO = "vnd.sun.star.script:nlpsolver.py$resolver?language=Python&location=user"
-SERVICO = "service:io.github.psrs2000.nlpsolver.Solver?resolver"
+MACRO = "vnd.sun.star.script:nlpsolver.py$%s?language=Python&location=user"
+SERVICO = "service:io.github.psrs2000.nlpsolver.Solver?%s"
+sys.path.insert(0, os.path.join(os.path.dirname(AQUI), "extensao", "pythonpath"))
 CONFIG = """<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema"
            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -100,8 +107,16 @@ def main():
     ap.add_argument("planilha")
     ap.add_argument("--escolha", choices=("manter", "restaurar", "fechar"),
                     help="botao final escolhido pelo atalho interno (sem --clique, padrao: manter)")
+    ap.add_argument("--acao", choices=("resolver", "definir"), default="resolver",
+                    help="item do menu: resolver (padrao) ou definir o modelo")
+    ap.add_argument("--editor", help="JSON com os passos internos da janela do modelo")
     ap.add_argument("--clique", action="append", default=[], metavar="SEGUNDOS:X,Y",
                     help="clique real do mouse (xdotool) na posicao X,Y depois de SEGUNDOS")
+    ap.add_argument("--arrastar", action="append", default=[], metavar="SEGUNDOS:X1,Y1,X2,Y2",
+                    help="arrastar o mouse de X1,Y1 ate X2,Y2 (botao esquerdo)")
+    ap.add_argument("--digitar", action="append", default=[], metavar="SEGUNDOS:TEXTO")
+    ap.add_argument("--tecla", action="append", default=[], metavar="SEGUNDOS:TECLA",
+                    help="tecla para o xdotool (ex.: Return, Tab, ctrl+a)")
     ap.add_argument("--parar-apos", type=float, help="clicar em Parar depois de N segundos")
     ap.add_argument("--esperar", type=float, default=2.0, help="segundos na tela de resultado")
     ap.add_argument("--fotos", help="pasta para as fotos da tela")
@@ -110,20 +125,33 @@ def main():
                     help="usar o menu da extensao JA INSTALADA (service:...) em vez da macro copiada")
     ap.add_argument("--ver", metavar="CELULA",
                     help="selecionar esta celula antes (ex.: HE10, para deixar graficos visiveis)")
+    ap.add_argument("--depois", metavar="URL",
+                    help="no fim, abrir este comando (ex.: .uno:SolverDialog) e tirar uma foto (depois.png)")
     ap.add_argument("--display", default=":97")
     ap.add_argument("--soffice")
     args = ap.parse_args()
 
     teste = {"esperar": args.esperar}
-    if args.escolha or not args.clique:
+    if args.escolha or (not args.clique and args.acao == "resolver"):
         teste["escolha"] = args.escolha or "manter"
     if args.parar_apos is not None:
         teste["parar_apos"] = args.parar_apos
-    cliques = []
+    acoes = []  # (segundos, argumentos do xdotool)
     for c in args.clique:
-        seg, xy = c.split(":")
+        seg, xy = c.split(":", 1)
         x, y = xy.split(",")
-        cliques.append((float(seg), int(x), int(y)))
+        acoes.append((float(seg), ["mousemove", x, y, "click", "1"]))
+    for c in args.arrastar:
+        seg, xy = c.split(":", 1)
+        x1, y1, x2, y2 = xy.split(",")
+        acoes.append((float(seg), ["mousemove", x1, y1, "mousedown", "1", "sleep", "0.3",
+                                   "mousemove", x2, y2, "sleep", "0.3", "mouseup", "1"]))
+    for c in args.digitar:
+        seg, texto = c.split(":", 1)
+        acoes.append((float(seg), ["type", "--delay", "30", texto]))
+    for c in args.tecla:
+        seg, tecla = c.split(":", 1)
+        acoes.append((float(seg), ["key", tecla]))
 
     trabalho = tempfile.mkdtemp(prefix="nlpsolver_janela_")
     perfil = os.path.join(trabalho, "perfil")
@@ -140,8 +168,11 @@ def main():
     xvfb = subprocess.Popen(["Xvfb", args.display, "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
+    marca = os.path.join(trabalho, "fim_editor")
+    editor = json.loads(args.editor) if args.editor else {}
+    editor["marca"] = marca
     env = dict(os.environ, DISPLAY=args.display, SAL_USE_VCLPLUGIN="gen", TMPDIR=tmp,
-               NLPSOLVER_TESTE_JANELA=json.dumps(teste))
+               NLPSOLVER_TESTE_JANELA=json.dumps(teste), NLPSOLVER_TESTE_EDITOR=json.dumps(editor))
     porta = porta_livre()
     proc = subprocess.Popen([achar_soffice(args.soffice), "--norestore", "--nologo", "--nodefault",
                              "-env:UserInstallation=" + uno.systemPathToFileUrl(perfil),
@@ -165,40 +196,63 @@ def main():
             threading.Thread(target=fotografar, args=(args.display, args.fotos, parar_fotos, args.intervalo),
                              daemon=True).start()
 
-        def clicar():
+        def agir():
             t = time.time()
-            for seg, x, y in sorted(cliques):
+            for seg, cmd in sorted(acoes, key=lambda a: a[0]):
                 time.sleep(max(0.0, t + seg - time.time()))
-                subprocess.run(["xdotool", "mousemove", str(x), str(y), "click", "1"],
-                               env=dict(os.environ, DISPLAY=args.display))
-                print("clique em %d,%d aos %.1f s" % (x, y, time.time() - t))
-        if cliques:
-            threading.Thread(target=clicar, daemon=True).start()
+                subprocess.run(["xdotool"] + cmd, env=dict(os.environ, DISPLAY=args.display))
+                print("xdotool %s aos %.1f s" % (" ".join(cmd), time.time() - t))
+        if acoes:
+            threading.Thread(target=agir, daemon=True).start()
 
         helper = smgr.createInstanceWithContext("com.sun.star.frame.DispatchHelper", ctx)
-        url = SERVICO if args.servico else MACRO
+        url = (SERVICO if args.servico else MACRO) % args.acao
         disparo = Disparo(lambda: helper.executeDispatch(frame, url, "", 0, ()))
         t0 = time.time()
         smgr.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx).addCallback(disparo, None)
         if not disparo.feito.wait(1800):
             sys.exit("a janela nao terminou em 30 min")
+        if args.acao == "definir":
+            # A selecao com o mouse fecha e reabre o dialogo: o fim e a marca.
+            fim = time.time() + 1800
+            while not os.path.exists(marca) and time.time() < fim:
+                time.sleep(0.2)
+            if os.path.exists(marca):
+                with open(marca) as fh:
+                    print("Janela do modelo terminou com: %s" % fh.read())
         dt = time.time() - t0
+        time.sleep(1.0)
         parar_fotos.set()
         if disparo.erro:
             print(disparo.erro)
 
+        if args.acao == "definir":
+            from nlpsolver_lo import modelo as M
+            mt = M.ler_texto(doc)
+            print("Modelo gravado na folha %s (existe: %s):" % (mt.folha, mt.existia))
+            print("  objetivo %r, sentido %d, valor %r, variáveis %r, não negativas %s, método %d"
+                  % (mt.objetivo, mt.sentido, mt.valor, mt.variaveis, mt.nao_negativo, mt.motor))
+            for r in mt.restricoes:
+                print("  " + M.descrever_restricao(*r))
         base = os.path.splitext(os.path.basename(copia))[0]
         rel = os.path.join(tmp, "nlpsolver", "solve_%s" % base)
-        with open(rel + ".json", encoding="utf-8") as fh:
-            r = json.load(fh)
-        with open(rel + ".txt", encoding="utf-8") as fh:
-            texto = fh.read()
-        print(texto.split("\nPonto final")[0])
+        if os.path.exists(rel + ".json"):
+            with open(rel + ".json", encoding="utf-8") as fh:
+                r = json.load(fh)
+            with open(rel + ".txt", encoding="utf-8") as fh:
+                texto = fh.read()
+            print(texto.split("\nPonto final")[0])
+            celula = ler_objetivo(doc, r)
+            if celula is not None:
+                print("Objetivo na planilha depois de fechar: %.10g  (decisao registrada: %s)"
+                      % (celula, r.get("decisao")))
         print("Tempo da janela (do clique ate fechar): %.1f s" % dt)
-        celula = ler_objetivo(doc, r)
-        if celula is not None:
-            print("Objetivo na planilha depois de fechar: %.10g  (decisao registrada: %s)"
-                  % (celula, r.get("decisao")))
+        if args.depois and args.fotos:
+            d2 = Disparo(lambda: helper.executeDispatch(frame, args.depois, "", 0, ()))
+            smgr.createInstanceWithContext("com.sun.star.awt.AsyncCallback", ctx).addCallback(d2, None)
+            time.sleep(4.0)
+            subprocess.run(["import", "-window", "root", "-display", args.display,
+                            os.path.join(args.fotos, "depois.png")])
     finally:
         parar_fotos.set()
         try:

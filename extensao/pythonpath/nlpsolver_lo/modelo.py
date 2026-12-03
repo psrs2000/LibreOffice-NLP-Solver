@@ -450,3 +450,238 @@ def _montar(m):
     for c in saidas:
         nomes_y.extend(c.nomes_celulas())
     m.nomes_y = nomes_y
+
+
+# ---------------------------------------------------------------------------
+# O modelo como texto (para a janela do modelo): ler, conferir e gravar
+# ---------------------------------------------------------------------------
+
+NOME_OCULTO = 16  # com.sun.star.sheet.NamedRangeFlag.HIDDEN
+
+
+class ModeloTexto(object):
+    """O modelo do jeito que fica nos nomes ocultos, como texto.
+
+    restricoes: lista de (lado esquerdo, relacao 1..6, lado direito); o lado
+    direito e vazio para inteiro, binario e todos diferentes."""
+
+    def __init__(self, folha=""):
+        self.folha = folha
+        self.objetivo = ""
+        self.sentido = 1  # 1 max, 2 min, 3 valor
+        self.valor = ""
+        self.variaveis = ""
+        self.restricoes = []
+        self.nao_negativo = True
+        self.motor = 1
+        self.motor_lido = None
+        self.existia = False
+
+    def copia(self):
+        c = ModeloTexto(self.folha)
+        c.__dict__.update(self.__dict__)
+        c.restricoes = list(self.restricoes)
+        return c
+
+
+def _folha_para_editar(doc):
+    try:
+        return _folha_do_modelo(doc)
+    except ErroModelo:
+        try:
+            return doc.getCurrentController().getActiveSheet()
+        except Exception:
+            return doc.Sheets.getByIndex(0)
+
+
+def ler_texto(doc):
+    """Le o modelo salvo como texto (sem conferir nada). Sem modelo, devolve
+    um modelo vazio para a folha ativa."""
+    folha = _folha_para_editar(doc)
+    globais = doc.NamedRanges
+
+    def texto(nome):
+        for colecao in (folha.NamedRanges, globais):
+            if colecao.hasByName(nome):
+                return colecao.getByName(nome).getContent().strip()
+        return None
+
+    def inteiro(nome, padrao):
+        v = _numero(texto(nome))
+        return int(v) if v is not None else padrao
+
+    mt = ModeloTexto(folha.Name)
+    mt.existia = texto("solver_adj") is not None
+    if not mt.existia:
+        return mt
+    mt.objetivo = texto("solver_opt") or ""
+    mt.sentido = inteiro("solver_typ", 1)
+    if mt.sentido not in (1, 2, 3):
+        mt.sentido = 1
+    mt.valor = texto("solver_val") or ""
+    if mt.sentido != 3 and _numero(mt.valor) == 0:
+        mt.valor = ""
+    mt.variaveis = texto("solver_adj") or ""
+    mt.nao_negativo = inteiro("solver_neg", 1) == 1
+    mt.motor = inteiro("solver_eng", 1)
+    if mt.motor not in (1, 2, 3):
+        mt.motor = 1
+    if mt.motor == 1 and inteiro("solver_lin", 2) == 1:
+        mt.motor = 2
+    mt.motor_lido = mt.motor
+    for i in range(1, inteiro("solver_num", 0) + 1):
+        rel = inteiro("solver_rel%d" % i, 1)
+        rhs = "" if rel in (4, 5, 6) else (texto("solver_rhs%d" % i) or "")
+        mt.restricoes.append((texto("solver_lhs%d" % i) or "", rel, rhs))
+    return mt
+
+
+def _normalizar_ref(doc, texto, folha, uma_celula=False):
+    """Devolve (texto normalizado, Celulas) ou levanta ErroModelo."""
+    partes = _separar_referencias(texto)
+    if not partes:
+        raise ErroModelo("vazio")
+    areas = []
+    for p in partes:
+        a = _area_por_texto(doc, p, folha)
+        if a is None:
+            raise ErroModelo("não entendi a referência %r" % p)
+        areas.append(a)
+    cel = Celulas(areas)
+    if uma_celula and cel.n != 1:
+        raise ErroModelo("deve ser uma célula só (%s tem %d)" % (cel.nome, cel.n))
+    return "~".join(a.AbsoluteName for a in areas), cel
+
+
+def descrever_restricao(lhs, rel, rhs):
+    if rel in (4, 5, 6):
+        return "%s   %s" % (lhs, RELACOES.get(rel, "?"))
+    return "%s   %s   %s" % (lhs, RELACOES.get(rel, "?"), rhs)
+
+
+def conferir_texto(doc, mt):
+    """Confere o modelo digitado e devolve (copia normalizada, lista de erros).
+    Os erros sao frases para o usuario; a copia so vale se nao houver erro."""
+    folha = doc.Sheets.getByName(mt.folha)
+    novo = mt.copia()
+    erros = []
+
+    if mt.objetivo.strip():
+        try:
+            novo.objetivo, _ = _normalizar_ref(doc, mt.objetivo, folha, uma_celula=True)
+        except ErroModelo as e:
+            erros.append("Objetivo: %s." % e)
+    else:
+        novo.objetivo = ""
+    if mt.sentido == 3:
+        v = _numero(mt.valor)
+        if v is None:
+            erros.append("Valor desejado do objetivo: digite um número.")
+        else:
+            novo.valor = repr(v) if v != int(v) else str(int(v))
+    pos_x = set()
+    if not mt.variaveis.strip():
+        erros.append("Células variáveis: escolha as células que o solver pode mudar.")
+    else:
+        try:
+            novo.variaveis, cel = _normalizar_ref(doc, mt.variaveis, folha)
+            pos_x = set(cel.coordenadas())
+            if cel.tem_formula():
+                erros.append("Células variáveis: %s tem fórmulas; as variáveis devem conter só números."
+                             % cel.nome)
+        except ErroModelo as e:
+            erros.append("Células variáveis: %s." % e)
+
+    novas = []
+    for i, (lhs, rel, rhs) in enumerate(mt.restricoes, 1):
+        try:
+            nl, cl = _normalizar_ref(doc, lhs, folha)
+        except ErroModelo as e:
+            erros.append("Restrição %d, célula: %s." % (i, e))
+            novas.append((lhs, rel, rhs))
+            continue
+        if rel in (4, 5, 6):
+            if pos_x and not all(c in pos_x for c in cl.coordenadas()):
+                erros.append("Restrição %d: '%s' só vale para células variáveis." % (i, RELACOES[rel]))
+            novas.append((nl, rel, ""))
+            continue
+        v = _numero(rhs)
+        if v is not None:
+            novas.append((nl, rel, repr(v) if v != int(v) else str(int(v))))
+            continue
+        if not rhs.strip():
+            erros.append("Restrição %d: falta o valor (um número ou células)." % i)
+            novas.append((nl, rel, rhs))
+            continue
+        try:
+            nr, cr = _normalizar_ref(doc, rhs, folha)
+        except ErroModelo as e:
+            erros.append("Restrição %d, valor: %s." % (i, e))
+            novas.append((nl, rel, rhs))
+            continue
+        if cr.n != 1 and cr.n != cl.n:
+            erros.append("Restrição %d: os dois lados têm tamanhos diferentes (%d e %d células)."
+                         % (i, cl.n, cr.n))
+        novas.append((nl, rel, nr))
+    novo.restricoes = novas
+    return novo, erros
+
+
+def gravar_texto(doc, mt):
+    """Grava o modelo (ja conferido) nos nomes ocultos da folha, como o
+    Solver do Excel e o do LibreOffice. Restricoes antigas que sobraram sao
+    apagadas; os outros nomes solver_* (opcoes do Excel ou do LibreOffice)
+    ficam como estavam."""
+    from com.sun.star.table import CellAddress
+    folha = doc.Sheets.getByName(mt.folha)
+    nomes = folha.NamedRanges
+    base = CellAddress()
+    base.Sheet = folha.getRangeAddress().Sheet
+    base.Column = 0
+    base.Row = 0
+
+    def por(nome, conteudo):
+        if nomes.hasByName(nome):
+            nr = nomes.getByName(nome)
+            nr.setContent(conteudo)
+            nr.setReferencePosition(base)
+        else:
+            nomes.addNewByName(nome, conteudo, base, NOME_OCULTO)
+
+    def tirar(nome):
+        if nomes.hasByName(nome):
+            nomes.removeByName(nome)
+
+    if mt.objetivo:
+        por("solver_opt", mt.objetivo)
+    else:
+        tirar("solver_opt")
+    por("solver_typ", str(mt.sentido))
+    if mt.sentido == 3:
+        por("solver_val", mt.valor or "0")
+    else:
+        tirar("solver_val")  # como o LibreOffice: sem "Valor de" quando nao e usado
+    por("solver_adj", mt.variaveis)
+    por("solver_neg", "1" if mt.nao_negativo else "2")
+    por("solver_eng", str(mt.motor))
+    por("solver_lin", "1" if mt.motor == 2 else "2")
+    if mt.motor_lido is not None and mt.motor != mt.motor_lido:
+        # O Solver do LibreOffice guarda tambem o nome do seu motor; se o
+        # metodo mudou aqui, sem isso ele continuaria mostrando o antigo.
+        tirar("solver_lo_eng")
+    por("solver_num", str(len(mt.restricoes)))
+    for i, (lhs, rel, rhs) in enumerate(mt.restricoes, 1):
+        por("solver_lhs%d" % i, lhs)
+        por("solver_rel%d" % i, str(rel))
+        if rel in (4, 5, 6):
+            # O lado direito nao conta para esses tipos; grava o nome, como o Excel.
+            por("solver_rhs%d" % i, {4: '"integer"', 5: '"binary"', 6: '"AllDifferent"'}[rel])
+        else:
+            por("solver_rhs%d" % i, rhs)
+    sobras = [n for n in nomes.getElementNames()
+              if re.match(r"^solver_(lhs|rel|rhs)(\d+)$", n)
+              and int(re.match(r"^solver_(?:lhs|rel|rhs)(\d+)$", n).group(1)) > len(mt.restricoes)]
+    for n in sobras:
+        tirar(n)
+    mt.motor_lido = mt.motor
+    mt.existia = True

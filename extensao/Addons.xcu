@@ -13,6 +13,17 @@
           <value>com.sun.star.sheet.SpreadsheetDocument</value>
         </prop>
         <node oor:name="Submenu">
+          <node oor:name="m00" oor:op="replace">
+            <prop oor:name="URL" oor:type="xs:string">
+              <value>service:io.github.psrs2000.nlpsolver.Solver?definir</value>
+            </prop>
+            <prop oor:name="Title" oor:type="xs:string">
+              <value xml:lang="en-US">Define the model...</value>
+              <value xml:lang="pt-BR">Definir o modelo...</value>
+            </prop>
+            <prop oor:name="Target" oor:type="xs:string"><value>_self</value></prop>
+            <prop oor:name="Context" oor:type="xs:string"><value>com.sun.star.sheet.SpreadsheetDocument</value></prop>
+          </node>
           <node oor:name="m01" oor:op="replace">
             <prop oor:name="URL" oor:type="xs:string">
               <value>service:io.github.psrs2000.nlpsolver.Solver?resolver</value>

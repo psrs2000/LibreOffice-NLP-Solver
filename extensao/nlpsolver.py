@@ -3,6 +3,10 @@
 Solver NLP para LibreOffice - componente da extensao.
 
 Menu "Solver NLP" no Calc:
+  * Definir o modelo...       janela para definir objetivo, variaveis,
+                              restricoes e metodo (como a do Solver do
+                              Excel); grava o modelo na planilha e, se
+                              pedido, resolve;
   * Resolver o modelo salvo   le o modelo do Solver gravado na planilha,
                               resolve com o Python externo (SciPy) numa
                               janela com progresso e botao Parar, e no fim
@@ -103,6 +107,16 @@ def resolver_interativo(ctx, doc):
         _abrir_texto(ctx, caminho)
 
 
+def definir_interativo(ctx, doc):
+    """Menu "Definir o modelo...": janela do modelo; o botao Resolver grava
+    o modelo e abre a janela do solve."""
+    from nlpsolver_lo.editor import JanelaModelo
+    if not _e_planilha(doc):
+        _mensagem(ctx, doc, TITULO, "Abra uma planilha do Calc.", "warningbox")
+        return
+    JanelaModelo(ctx, doc, ao_resolver=lambda: resolver_interativo(ctx, doc)).abrir()
+
+
 def mostrar_modelo(ctx, doc):
     from nlpsolver_lo.modelo import ErroModelo, ler_modelo
     if not _e_planilha(doc):
@@ -163,6 +177,8 @@ class Solver(unohelper.Base, XJobExecutor):
             doc = desktop.getCurrentComponent()
             if arg == "modelo":
                 mostrar_modelo(self.ctx, doc)
+            elif arg == "definir":
+                definir_interativo(self.ctx, doc)
             else:
                 resolver_interativo(self.ctx, doc)
         except Exception:
@@ -178,7 +194,11 @@ def modelo(*args):
     mostrar_modelo(XSCRIPTCONTEXT.getComponentContext(), XSCRIPTCONTEXT.getDocument())  # noqa: F821
 
 
-g_exportedScripts = (resolver, modelo)
+def definir(*args):
+    definir_interativo(XSCRIPTCONTEXT.getComponentContext(), XSCRIPTCONTEXT.getDocument())  # noqa: F821
+
+
+g_exportedScripts = (definir, resolver, modelo)
 
 g_ImplementationHelper = unohelper.ImplementationHelper()
 g_ImplementationHelper.addImplementation(Solver, NOME_IMPLEMENTACAO, ("com.sun.star.task.Job",))

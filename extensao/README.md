@@ -4,9 +4,9 @@ Esta pasta é a extensão de verdade. O arquivo pronto para instalar é
 [`dist/solver-nlp.oxt`](../dist/solver-nlp.oxt), gerado por
 `python construir_oxt.py`.
 
-A extensão resolve o modelo que já está **salvo na planilha** (definido pelo
-Solver do LibreOffice ou do Excel). A janela para definir o modelo
-(objetivo, variáveis, restrições) é a próxima parte da Fase 3.
+A extensão define o modelo numa janela parecida com a do Solver do Excel e
+o resolve. O modelo fica gravado na planilha no mesmo formato do Solver do
+Excel e do LibreOffice: um modelo feito num deles abre nos outros.
 
 ## Como instalar e usar (Windows)
 
@@ -16,12 +16,41 @@ Solver do LibreOffice ou do Excel). A janela para definir o modelo
 2. No LibreOffice: **Ferramentas → Gerenciador de extensões → Adicionar** e
    escolha `solver-nlp.oxt`. Feche e abra o LibreOffice.
 3. Abra a planilha e use o menu **Solver NLP**:
-   * **Resolver o modelo salvo**: abre a janela do solve (veja abaixo).
+   * **Definir o modelo...**: abre a janela do modelo (veja abaixo). O botão
+     **Resolver** dessa janela grava o modelo e já resolve.
+   * **Resolver o modelo salvo**: resolve direto, sem passar pela janela do
+     modelo, e abre a janela do solve (veja abaixo).
    * **Mostrar o modelo salvo**: só mostra como o modelo foi entendido
      (objetivo, variáveis, restrições).
 4. O relatório completo fica em `%TEMP%\nlpsolver\solve_<nome da planilha>.txt`
    (e um `.json` com os números). O que o Python externo escreve de
    diagnóstico fica em `%TEMP%\nlpsolver\externo_stderr.log`.
+
+### A janela do modelo
+
+* **Objetivo**: a célula a otimizar, e **Para**: Máximo, Mínimo ou
+  "Valor de" um número.
+* **Células variáveis**: as células que o solver pode mudar (várias áreas
+  separadas por `;`).
+* **Restrições**: a lista do modelo. Para incluir uma, preencha **Células**,
+  **Relação** (`<=`, `=`, `>=`, inteiro, binário) e **Valor** (um número
+  ou células) e clique em **Adicionar**. Clicar numa linha da lista põe essa
+  restrição nos campos, para **Alterar** ou **Excluir**.
+* **Tornar não negativas as variáveis sem limite inferior**: como no Excel.
+* **Método**: GRG Não Linear (SLSQP) ou LP Simplex (HiGHS). O evolutivo
+  ainda não existe; escolhido, o solve usa o não linear.
+* Os botões **...** servem para escolher as células com o mouse. A janela
+  some, você seleciona as células na planilha e, ao soltar o botão do
+  mouse, ela volta com a referência no campo. Também dá para digitar
+  (`B28`, `C5:C14`, `Folha.A1:B3` ou `$Folha.$A$1`).
+* **Resolver** grava o modelo e abre a janela do solve. **Gravar e
+  fechar** só grava. **Cancelar** fecha sem mudar nada. O modelo gravado
+  só fica no arquivo quando você salvar a planilha.
+* Antes de gravar, a janela confere o modelo: referências que não existem,
+  objetivo com mais de uma célula, lados de uma restrição com tamanhos
+  diferentes, "inteiro" fora das variáveis, fórmulas nas células
+  variáveis. Se houver uma restrição nos campos que não foi adicionada à
+  lista, a janela pergunta antes de gravar.
 
 ### A janela do solve
 
@@ -81,11 +110,12 @@ extensao/
   Addons.xcu                 menu "Solver NLP" no Calc
   description.xml, META-INF/, descricao/
   pythonpath/nlpsolver_lo/   roda no Python do LibreOffice (só biblioteca padrão)
-    modelo.py                lê o modelo salvo (nomes solver_*)
+    modelo.py                lê e grava o modelo (nomes solver_*)
     avaliador.py             a planilha como função y = F(x), com gradiente
     canal.py                 acha o Python externo e conversa com ele
     sessao.py                um solve completo, conferência e relatório
     janela.py                a janela do solve (progresso, Parar, manter/restaurar)
+    editor.py                a janela do modelo (objetivo, variáveis, restrições, método)
   externo/nlpsolver_scipy.py roda no Python do usuário, com NumPy e SciPy
 ```
 
@@ -149,11 +179,15 @@ várias vezes mais lento.
   LibreOffice.
 * `python3 ferramentas/testar_janela.py planilha.ods`: só no Linux. Abre um
   LibreOffice visível numa tela virtual (Xvfb), dispara o menu, tira fotos
-  da tela e clica nos botões, de verdade com o mouse (`--clique
-  SEGUNDOS:X,Y`, precisa do `xdotool`) ou por atalhos internos
-  (`--parar-apos`, `--escolha`). Com `--ver CELULA`, seleciona a célula
-  antes (para deixar gráficos à vista). No fim confere o objetivo na
-  planilha.
+  da tela e mexe nas janelas, de verdade com o mouse e o teclado
+  (`--clique SEGUNDOS:X,Y`, `--arrastar`, `--digitar`, `--tecla`, precisa
+  do `xdotool`) ou por atalhos internos (`--parar-apos`, `--escolha`, e
+  `--editor` com os passos da janela do modelo). `--acao definir` abre a
+  janela do modelo; `--servico` usa a extensão instalada em vez da cópia
+  das macros; `--depois .uno:SolverDialog` abre no fim o Solver do próprio
+  LibreOffice (para conferir se ele lê o modelo gravado). Com `--ver
+  CELULA`, seleciona a célula antes (para deixar gráficos à vista). No fim
+  mostra o modelo gravado e confere o objetivo na planilha.
 
 ### Resultados nos casos de referência
 
@@ -190,7 +224,16 @@ mesmo efeito apareceu no Linux com os gráficos à vista (`testar_janela.py
 --ver HE10`): 0,3 s por atualização. Com a trava, 53 s no Linux e, no
 Windows, 4,9 ms por avaliação, o mesmo custo de sem a janela (Fase 2).
 
-Testes da janela no Linux, com cliques de verdade: Parar aos 10 s
+Testes da janela do modelo no Linux (LibreOffice 24.2), com cliques e
+digitação de verdade: numa cópia da ração sem modelo nenhum, o modelo
+inteiro foi montado pela janela (variáveis e um lado direito escolhidos
+arrastando o mouse na planilha), e o Resolver deu 1,487816. Alterar,
+Excluir e os avisos (objetivo com duas células, restrição esquecida nos
+campos) funcionaram. O Solver do próprio LibreOffice abriu o modelo gravado
+pela janela. Na carteira, abrir a janela e clicar em Resolver deu 8191,46
+(56 s). Salvar em `.ods` ou `.xlsx` e abrir de novo mantém o modelo.
+
+Testes da janela do solve no Linux, com cliques de verdade: Parar aos 10 s
 interrompeu na hora (iteração 9, objetivo 217,6) e "Restaurar" devolveu o
 objetivo original (86,27). "Manter" deixou 8191,46 na planilha. Com uma
 planilha sem modelo, a janela explicou o problema e só ofereceu "Fechar".

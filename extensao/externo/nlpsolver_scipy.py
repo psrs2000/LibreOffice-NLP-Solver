@@ -28,7 +28,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.3.1"
+VERSAO = "0.4.0"
 
 
 def log(*partes):
