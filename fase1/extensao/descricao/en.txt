@@ -1,0 +1,1 @@
+Phase 1 of the NLP Solver for LibreOffice: measures the cost of recalculating the spreadsheet for each evaluation of the Solver model (write variables, recalculate, read objective and constraints) and tests the text channel to an external Python with SciPy. Menu "Solver (Fase 1)" in Calc. The spreadsheet is left unchanged: original values are restored at the end.

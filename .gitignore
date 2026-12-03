@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+# relatorios gerados pela medicao
+*_fase1_medicao.txt
+*_fase1_medicao.json
+# planilhas de trabalho (os casos de referencia nao vao para o repositorio publico)
+*.xlsx
+*.ods

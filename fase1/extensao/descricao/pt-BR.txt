@@ -1,0 +1,1 @@
+Fase 1 do Solver NLP para LibreOffice: mede quanto custa recalcular a planilha a cada avaliação do modelo do Solver (escrever as variáveis, recalcular, ler objetivo e restrições) e testa o canal de texto com um Python externo que tenha SciPy. Menu "Solver (Fase 1)" no Calc. Não altera a planilha: os valores originais são restaurados no fim.
