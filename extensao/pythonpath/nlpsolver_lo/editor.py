@@ -48,6 +48,13 @@ CAMPOS_OPCOES = (
      "O GRG começa com passos de no máximo 30% da largura dos limites, para melhorar a partir do "
      "ponto atual em vez de saltar para longe: o objetivo sobe ao longo do solve. Na carteira de "
      "exemplo custou ~15% mais iterações partindo dos valores iniciais e empatou partindo de pontos bons."),
+    ("multistart", "Multistart (o GRG parte de vários pontos; fica o melhor)",
+     "Para modelos com mais de um ótimo local. O GRG roda primeiro do ponto atual e depois de pontos "
+     "sorteados entre os limites (o melhor de cada região de uma amostra do tamanho da população). "
+     "Precisa de limites nas variáveis (os de restrições lineares como soma = 1 valem). Usa a semente "
+     "aleatória do grupo Evolutivo."),
+    ("partidas", "Partidas do Multistart:",
+     "Quantas vezes, no máximo, o GRG roda (a primeira do ponto atual). O tempo máximo vale para todas juntas."),
     (None, "Evolutivo", None),
     ("populacao", "Tamanho da população:", "Pontos testados por geração (5 a 100.000)."),
     ("semente", "Semente aleatória:", "0: um sorteio diferente a cada solve; outro número repete o solve."),
@@ -63,7 +70,8 @@ CAMPOS_OPCOES = (
      "num modelo contínuo pode deixar o evolutivo mais lento."),
 )
 # Opcoes que sao caixas de marcar (as outras sao campos de texto)
-CAIXAS = {"polir": "c_polir", "partida_suave": "c_suave", "liga_desliga": "c_liga"}
+CAIXAS = {"polir": "c_polir", "partida_suave": "c_suave", "liga_desliga": "c_liga",
+          "multistart": "c_multi"}
 
 TITULOS_SELECAO = {
     "e_obj": "Selecione a célula do objetivo",

@@ -4,7 +4,7 @@
              xmlns:l="http://libreoffice.org/extensions/description/2011"
              xmlns:xlink="http://www.w3.org/1999/xlink">
   <identifier value="io.github.psrs2000.nlpsolver"/>
-  <version value="0.6.3"/>
+  <version value="0.6.4"/>
   <platform value="all"/>
   <display-name>
     <name lang="pt-BR">Solver NLP</name>

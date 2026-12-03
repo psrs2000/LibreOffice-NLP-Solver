@@ -42,6 +42,8 @@ OPCOES = (
     ("solver_cvg", "convergencia", float, 1e-4, 0.0, 1.0),
     ("solver_nlp_pol", "polir", bool, True, None, None),
     ("solver_nlp_ps", "partida_suave", bool, False, None, None),
+    ("solver_msl", "multistart", bool, False, None, None),
+    ("solver_nlp_mp", "partidas", int, 10, 1, 1000000),
     ("solver_nlp_ld", "liga_desliga", bool, False, None, None),
 )
 
@@ -692,6 +694,7 @@ NOMES_OPCOES = {
     "tempo_max": "Tempo máximo", "max_iter": "Iterações máximas", "tol_restricoes": "Precisão das restrições",
     "populacao": "Tamanho da população", "semente": "Semente aleatória",
     "tempo_sem_melhora": "Tempo máximo sem melhora", "convergencia": "Convergência",
+    "partidas": "Partidas do Multistart",
 }
 
 

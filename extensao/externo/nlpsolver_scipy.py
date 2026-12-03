@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.6.3"
+VERSAO = "0.6.4"
 
 
 def log(*partes):
@@ -231,11 +231,11 @@ def resolver(mod, op, plan, np, scipy_opt):
                      "como uma função linear; erro relativo %.2g). Usei o método não linear."
                      % (res["celula"], res["erro_linearidade"]))
             log(aviso)
-            res = resolver_slsqp(P, plan, op, np, scipy_opt)
-            res["aviso"] = aviso
+            res = resolver_grg(P, plan, op, np, scipy_opt)
+            res["aviso"] = (aviso + " " + res["aviso"]) if res.get("aviso") else aviso
         return res
     if metodo == "slsqp":
-        return resolver_slsqp(P, plan, op, np, scipy_opt)
+        return resolver_grg(P, plan, op, np, scipy_opt)
     if metodo == "evolutivo":
         return resolver_evolutivo(P, plan, op, np, scipy_opt)
     return {"status": "erro", "mensagem": "método desconhecido: %r" % metodo}
@@ -474,7 +474,212 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
                                                              r["iteracoes"], r["f"]) for r in resultados)
     return {"status": status, "x": melhor["x"].tolist(), "mensagem": melhor["mensagem"],
             "metodo": melhor["rotulo"], "iteracoes": sum(r["iteracoes"] for r in resultados),
-            "objetivo_inicial": f0, "tentativas": tentou}
+            "objetivo_inicial": f0, "tentativas": tentou, "f": float(melhor["f"]), "viol": float(melhor["viol"])}
+
+
+# ---------------------------------------------------------------------------
+# Multistart: o GRG a partir de varios pontos
+# ---------------------------------------------------------------------------
+
+def resolver_grg(P, plan, op, np, scipy_opt):
+    """GRG Nao Linear: com a opcao "multistart", de varios pontos; senao, do
+    ponto atual (como sempre)."""
+    if op.get("multistart") and not P.inteiras and int(op.get("partidas", 10) or 10) > 1:
+        return resolver_multistart(P, plan, op, np, scipy_opt)
+    return resolver_slsqp(P, plan, op, np, scipy_opt)
+
+
+def _limites_implicitos(P, lin, np, voltas=3):
+    """Limites que as restricoes lineares impoem as variaveis sem limite
+    (em "soma = 1" com x >= 0, cada x fica <= 1). So mexe no que e infinito."""
+    lb, ub = P.lb.copy(), P.ub.copy()
+    if lin is None:
+        return lb, ub
+    Ae, be, Ai, bi = lin
+    linhas = list(zip(Ai, bi)) + list(zip(Ae, be)) + [(-a, -b) for a, b in zip(Ae, be)]
+    for _ in range(voltas):
+        mudou = False
+        for a, b in linhas:  # a.x + b >= 0
+            with np.errstate(invalid="ignore"):
+                M = np.where(a > 0, a * ub, np.where(a < 0, a * lb, 0.0))  # maior a_k x_k
+            infinito = ~np.isfinite(M)
+            if infinito.sum() > 1:
+                continue
+            soma = float(M[~infinito].sum())
+            for j in np.nonzero(a)[0]:
+                if infinito.any() and not infinito[j]:
+                    continue
+                L = -b - (soma - (0.0 if infinito[j] else M[j]))  # a_j x_j >= L
+                v = L / a[j]
+                if not np.isfinite(v):
+                    continue
+                if a[j] > 0 and not np.isfinite(lb[j]):
+                    lb[j], mudou = v, True
+                elif a[j] < 0 and not np.isfinite(ub[j]):
+                    ub[j], mudou = v, True
+        if not mudou:
+            break
+    return lb, ub
+
+
+def resolver_multistart(P, plan, op, np, scipy_opt):
+    """Como o Multistart do Excel: o GRG roda primeiro do ponto atual (o
+    resultado nunca e pior que sem o Multistart) e depois de pontos de uma
+    amostra sorteada entre os limites (cumprindo as restricoes lineares,
+    avaliada num pedido so). De cada regiao da amostra so parte o melhor
+    ponto dela (nenhum ponto melhor a menos da distancia critica), dos
+    melhores para os piores, pulando os que estao perto de onde o GRG ja
+    partiu ou chegou. Fica o melhor resultado."""
+    n = P.n
+    partidas = max(1, int(op.get("partidas", 10) or 10))
+    S = min(1000, max(5, int(op.get("populacao", 100) or 100)))
+    semente = int(op.get("semente", 0) or 0)
+    tempo_max = float(op.get("tempo_max", 0) or 0)
+    tol_viol = float(op.get("tol_restricoes", 1e-6))
+    rng = np.random.default_rng(semente if semente else None)
+
+    try:
+        lin = _linhas_lineares(P, plan, np, rng)
+    except ErroPlanilha:
+        lin = None
+    lb, ub = _limites_implicitos(P, lin, np)
+    sem_limite = [P.nomes_x[j] for j in range(n) if not (np.isfinite(lb[j]) and np.isfinite(ub[j]))]
+    if sem_limite:
+        r = resolver_slsqp(P, plan, op, np, scipy_opt)
+        r["aviso"] = ("O Multistart não rodou: ele sorteia os pontos de partida entre os limites das "
+                      "variáveis e precisa de limite inferior e superior em todas (como no Excel). Sem "
+                      "limite: %s%s. Acrescente restrições como \"%s <= 100\" ou desmarque o Multistart. "
+                      "O GRG rodou só do ponto atual."
+                      % (", ".join(sem_limite[:5]),
+                         " e mais %d" % (len(sem_limite) - 5) if len(sem_limite) > 5 else "", sem_limite[0]))
+        return r
+    if np.any(lb > P.lb) or np.any(ub < P.ub):
+        log("multistart: limites tirados das restrições lineares em %d variáveis"
+            % int(np.sum((lb > P.lb) | (ub < P.ub))))
+
+    livre = ub > lb
+    w = np.where(livre, ub - lb, 1.0)
+    nl = max(1, int(livre.sum()))
+
+    def dist(A, b):
+        """Distancia na escala dos limites (0 a 1), so nas variaveis livres."""
+        return np.sqrt((((A - b) / w)[..., livre] ** 2).sum(axis=-1) / nl)
+
+    def chave(f, v):  # viaveis primeiro (pelo melhor objetivo), depois a menor violacao
+        return (0, P.sinal * f) if v <= tol_viol else (1, v)
+
+    feitas = []
+    estado = {"motivo": None}
+
+    def rodar_de(x_ini, k):
+        P2 = copy.copy(P)
+        P2.x0 = np.clip(np.asarray(x_ini, dtype=float), P.lb, P.ub)
+        op2 = dict(op, _texto="Multistart, partida %d de %d: " % (k, partidas))
+        r = resolver_slsqp(P2, plan, op2, np, scipy_opt)
+        x = np.asarray(r["x"], dtype=float) if r.get("x") is not None else P2.x0
+        f, v = float(r.get("f", math.nan)), float(r.get("viol", math.inf))
+        feitas.append({"k": k, "ini": P2.x0, "x": x, "f": f, "viol": v, "r": r})
+        log("multistart: partida %d: %s, objetivo %r, violação %.3g" % (k, r["status"], f, v))
+        if r["status"] == "interrompido":
+            estado["motivo"] = "interrompido"
+        elif tempo_max and plan.tempo() >= tempo_max:
+            estado["motivo"] = "tempo"
+
+    # Partida 1: o ponto atual (erros da planilha aqui valem como no GRG comum)
+    try:
+        rodar_de(P.x0, 1)
+    except Parada:
+        return {"status": "interrompido", "x": P.x0.tolist(), "metodo": "Multistart",
+                "mensagem": "interrompido pelo usuário", "iteracoes": 0}
+    # Amostras: quando as regioes de uma acabam antes das partidas pedidas,
+    # sorteia outra (no maximo 10).
+    S_usado, candidatos, lotes = 0, 0, 0
+    reparar = None
+    if lin is not None:
+        P3 = copy.copy(P)
+        P3.lb, P3.ub = lb, ub
+        reparar = _reparador(P3, lin, livre, np)
+    acabou = estado["motivo"] is not None or (P.sinal == 0.0 and feitas[0]["viol"] <= tol_viol)
+    try:
+        while not acabou and len(feitas) < partidas and lotes < 10:
+            if tempo_max and plan.tempo() >= tempo_max:
+                estado["motivo"] = "tempo"
+                break
+            lotes += 1
+            X = lb + _hipercubo(rng, S, n, np) * np.where(livre, ub - lb, 0.0)
+            if reparar is not None:
+                X = reparar(X)
+            ys = plan.avals(np.ascontiguousarray(X))
+            S_usado += len(X)
+            chaves = []
+            for i in range(len(X)):
+                y = ys[i]
+                if all(np.isfinite(y[k]) for k in P.y_usados):
+                    chaves.append(chave(P.objetivo(y), P.violacao(X[i], y)))
+                else:
+                    chaves.append((2, 0.0))
+            ordem = sorted(range(len(X)), key=lambda i: chaves[i])
+            posto = np.empty(len(X), dtype=int)
+            posto[ordem] = np.arange(len(X))
+            D = np.array([dist(X, X[i]) for i in range(len(X))])
+            # Distancia critica: a mediana da distancia ao 3o vizinho mais perto.
+            # Parte so o melhor ponto de cada regiao (nenhum melhor mais perto que ela).
+            viz = min(3, len(X) - 1)
+            raio = float(np.median(np.sort(D, axis=1)[:, viz])) if viz > 0 else 0.0
+            raio = max(raio, 1e-6)  # pontos repetidos (o conserto leva varios ao mesmo lugar): uma regiao so
+            lideres = [i for i in ordem if chaves[i][0] < 2 and
+                       not np.any((D[i] < raio) & (posto < posto[i]))]
+            candidatos += len(lideres)
+            log("multistart: amostra %d de %d pontos, distância crítica %.3g, %d regiões"
+                % (lotes, len(X), raio, len(lideres)))
+            novas = 0
+            for i in lideres:
+                if len(feitas) >= partidas or estado["motivo"] is not None:
+                    break
+                if any(dist(p["ini"], X[i]) < raio or dist(p["x"], X[i]) < raio for p in feitas):
+                    continue
+                try:
+                    rodar_de(X[i], len(feitas) + 1)
+                    novas += 1
+                except ErroPlanilha as e:
+                    log("multistart: partida com erro na planilha (%s)" % e)
+                if P.sinal == 0.0 and feitas[-1]["viol"] <= tol_viol:
+                    acabou = True
+                    break
+            if novas == 0:
+                break
+    except Parada:
+        estado["motivo"] = "interrompido"
+
+    melhor = min(feitas, key=lambda p: chave(p["f"], p["viol"]) if math.isfinite(p["f"]) else (3, 0.0))
+    if melhor["viol"] <= tol_viol:  # empate (1e-9 relativo): a primeira partida que chegou la
+        melhor = next(p for p in feitas if p["viol"] <= tol_viol and math.isfinite(p["f"]) and
+                      P.sinal * (p["f"] - melhor["f"]) <= 1e-9 * max(1.0, abs(melhor["f"])))
+    r = dict(melhor["r"])
+    r["x"] = np.asarray(melhor["x"], dtype=float).tolist()
+    otimos = sorted({float("%.6g" % p["f"]) for p in feitas
+                     if p["r"]["status"] == "otimo" and p["viol"] <= tol_viol and math.isfinite(p["f"])})
+    if estado["motivo"] == "interrompido":
+        r["status"] = "interrompido"
+    elif estado["motivo"] == "tempo":
+        r["status"] = "limite_tempo"
+    fim = {"interrompido": "interrompido pelo usuário", "tempo": "tempo máximo atingido"}.get(
+        estado["motivo"], "%d de %d partidas" % (len(feitas), partidas) if len(feitas) >= partidas
+        else "%d partidas; as amostras não tinham outras regiões" % len(feitas))
+    r["tentativas"] = ("multistart: %s (%d pontos sorteados, %d regiões), %d ótimos locais diferentes, "
+                       "melhor na partida %d; " % (fim, S_usado, candidatos, len(otimos), melhor["k"]) +
+                       "; ".join("partida %d%s: %s (%s, %d iter.)" % (
+                           p["k"], " (ponto atual)" if p["k"] == 1 else "", "%.10g" % p["f"],
+                           "convergiu" if p["r"]["status"] == "otimo" else p["r"]["status"],
+                           p["r"].get("iteracoes", 0)) for p in feitas))
+    r["metodo"] = "Multistart + " + melhor["r"].get("metodo", "SLSQP")
+    r["iteracoes"] = sum(p["r"].get("iteracoes", 0) for p in feitas)
+    r["objetivo_inicial"] = feitas[0]["r"].get("objetivo_inicial")
+    r["partidas"] = len(feitas)
+    r["amostra"] = S_usado
+    if estado["motivo"] is not None:
+        r["mensagem"] = "Multistart: " + fim
+    return r
 
 
 # ---------------------------------------------------------------------------
@@ -504,11 +709,17 @@ def _linhas_lineares(P, plan, np, rng, tol=1e-6):
     if usa_y.any():
         x0 = P.x0
         largura = P.ub - P.lb
-        h = 0.5 * largura
+        # Variavel sem limite (o Multistart usa isto para achar os limites que
+        # as restricoes impoem): passo e sorteio na escala do valor atual.
+        aberta = ~np.isfinite(largura)
+        escala = np.where(aberta, 2.0 * np.maximum(1.0, np.abs(x0)), largura)
+        h = 0.5 * escala
         h[x0 + h > P.ub] *= -1.0
         h[largura <= 0] = 0.0
         y0, J = plan.grad(x0, h)
-        xr = P.lb + rng.random(n) * largura
+        u = rng.random(n)
+        xr = np.where(aberta, np.clip(x0 + (u - 0.5) * escala, P.lb, P.ub),
+                      P.lb + u * np.where(aberta, 0.0, largura))
         yr = plan.aval(xr)
         prev = y0 + J @ (xr - x0)
         erro = np.abs(yr - prev) / np.maximum(1.0, np.abs(yr))

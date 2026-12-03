@@ -43,7 +43,8 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   * tempo máximo (segundos) e iterações máximas (vazio = sem limite; no
     Evolutivo as iterações são as gerações). A pausa não conta no tempo;
   * precisão das restrições (padrão 0,000001);
-  * do GRG: "partida suave" (desmarcada; veja "Como resolve");
+  * do GRG: "partida suave" (desmarcada), "Multistart" (desmarcado) e
+    "partidas do Multistart" (10); veja "Como resolve";
   * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
     sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
     convergência (0,0001), "refinar com o GRG durante e no fim" (marcada) e
@@ -153,6 +154,33 @@ python.org e do Anaconda/Miniconda.
     melhor ponto não melhora pelo "tempo máximo sem melhora". No fim, o GRG
     refina o melhor ponto com as inteiras fixas, sem a partida suave (com
     tempo máximo, a evolução usa até 80% dele e deixa o resto para isso).
+* **Multistart do GRG** (opção, desmarcada por padrão, desde a 0.6.4; o
+  Excel tem a mesma, com o mesmo nome gravado, `solver_msl`): para modelos
+  com mais de um ótimo local, em que o GRG para no primeiro que acha.
+  * O GRG roda primeiro do ponto atual (o resultado nunca é pior que sem o
+    Multistart). Depois sorteia uma amostra entre os limites (do tamanho da
+    população, com a semente aleatória; restrições lineares cumpridas por
+    conserto), avaliada num pedido só, e roda o GRG a partir do melhor
+    ponto de cada região da amostra (nenhum ponto melhor a menos da
+    "distância crítica", a mediana da distância ao 3º vizinho), dos
+    melhores para os piores, pulando os que estão perto de onde o GRG já
+    partiu ou chegou. Se as regiões acabam antes das partidas pedidas,
+    sorteia outra amostra (até 10). Fica o melhor resultado; o relatório
+    lista cada partida e quantos ótimos diferentes apareceram.
+  * Precisa de limites nas variáveis para sortear. Os que faltam são
+    tirados das restrições lineares quando dá (em "soma = 1" com x >= 0,
+    cada x fica <= 1); se ainda faltar algum, o GRG roda só do ponto atual
+    e o relatório avisa.
+  * O tempo máximo vale para todas as partidas juntas; o Parar devolve o
+    melhor ponto até ali.
+  * Numa carteira de 32 fundos (11 livres, soma 1) com dois ótimos, o GRG
+    partindo de pesos iguais para em 1,5913 e o melhor é 1,7406. Com 10
+    partidas, o Multistart achou 1,7406 em 1 de 3 sementes (17 s); com 30,
+    em 2 de 3 (39 a 42 s): o vale do melhor ótimo é pequeno (cerca de 1 em
+    25 partidas sorteadas cai nele). Neste modelo, resolver antes com outro
+    objetivo (o R² em AS3) e depois voltar ao original, partindo dali, deu
+    1,7406 em 6 s: quando se conhece um objetivo auxiliar assim, é o
+    caminho mais rápido.
 * **Partida suave do GRG** (opção, desmarcada por padrão; a busca local do
   evolutivo sempre usa): o SLSQP começa supondo curvatura 1 na escala do
   objetivo. Com um objetivo na casa dos milhares, o primeiro passo sai
@@ -327,6 +355,11 @@ várias vezes mais lento.
 | Carteira de 32 fundos, máx. AS7, Evolutivo, sementes 1 a 5, 10 s sem melhora | Linux, 0.6.2 × liga/desliga marcada × só "encostar no limite" | evolução própria + buscas locais + SLSQP | 21 a 65 gerações | — | 22 a 35 s × 19 a 44 s × 22 a 25 s | 1,7406 em **3 × 2 × 1** de 5 sementes (nas outras, 1,5913) |
 | Carteira de 32 fundos, máx. AS3 (R²), Evolutivo, sementes 1 a 5 | Linux, 0.6.2 × liga/desliga marcada × só "encostar no limite" | evolução própria + buscas locais + SLSQP | 21 a 42 gerações | — | média 24,6 s × 25,5 s × 32,1 s | 0,881842 em todas (o GRG dá o mesmo em 3,7 s) |
 | Frete por faixas e custo fixo (modelos de teste, 4 e 3 variáveis), sementes 1 a 5 | Linux, 0.6.3, liga/desliga desmarcada × marcada | evolução própria + SLSQP | — | — | 1 a 4 s | frete: ótimo 460 em 1 × **5** de 5; custo fixo: ótimo 480 em 0 × **5** de 5 |
+| Carteira de 32 fundos, máx. AS7, pesos iguais | Linux, 0.6.4, GRG × **Multistart** (10 partidas, semente 1) | SLSQP com `asinh` | 5 × 87 | 173 × 3.096 | 0,95 s × 17,3 s | 1,5913 × **1,7406** (achado na partida 4; 2 ótimos diferentes) |
+| Carteira de 32 fundos, máx. AS7, Multistart, sementes 2 e 3 (10 partidas) e 2, 3 e 4 (30 partidas) | Linux, 0.6.4 | SLSQP com `asinh` | — | — | 13 a 15 s; 30 a 42 s | 10 partidas: 1,5913 nas duas; 30 partidas: **1,7406** nas sementes 2 e 4, 1,5913 na 3 |
+| Carteira de 32 fundos, máx. AS3 (R²), Multistart (10 partidas) | Linux, 0.6.4 | SLSQP com `asinh` | 156 | 5.477 | 33,1 s | 0,8818 (o mesmo do GRG; outro ótimo achado: 0,5884) |
+| Carteira de 32 fundos: GRG no AS3, depois GRG no AS7 partindo dali | Linux, 0.6.4 | SLSQP com `asinh` | 17 + 13 | 587 + 427 | 3,4 s + 2,6 s | **1,7406** |
+| Ração, Multistart (10 partidas) | Linux, 0.6.4 | SLSQP com `asinh` | — | — | 0,62 s | 1,487816 (1 ótimo; sem o Multistart: 0,04 s) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

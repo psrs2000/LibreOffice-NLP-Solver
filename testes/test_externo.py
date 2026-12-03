@@ -392,6 +392,52 @@ class TestesEvolutivo(unittest.TestCase):
         self.assertIn("tempo", r["tentativas"])
 
 
+class TestesMultistart(unittest.TestCase):
+    MS = {"metodo": "slsqp", "multistart": True, "partidas": 6, "semente": 1}
+
+    def test_dois_vales(self):
+        # min de -(e^-(x-2)^2 + 2 e^-(x+2)^2): de x = 3 o GRG cai no vale de x = 2 (-1);
+        # o melhor e x = -2 (-2)
+        F = lambda x: [-(math.exp(-(x[0] - 2) ** 2) + 2 * math.exp(-(x[0] + 2) ** 2))]
+        mod = modelo(1, 1, [3.0], 0, "min", [], lb=[-5], ub=[5])
+        r0 = resolver(mod, F, {"metodo": "slsqp"})
+        self.assertAlmostEqual(F(r0["x"])[0], -1.0, places=3)
+        r = resolver(mod, F, self.MS)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertAlmostEqual(r["x"][0], -2.0, places=3)
+        self.assertGreaterEqual(r["partidas"], 2)
+        self.assertIn("multistart", r["tentativas"])
+        self.assertTrue(r["metodo"].startswith("Multistart"))
+
+    def test_limites_da_soma(self):
+        # max x0^2 + 2 x1^2 + 0,5 x2^2 com soma = 1 e x >= 0 (sem limite superior):
+        # de (0,8; 0,1; 0,1) o GRG vai ao vertice x0 (1); o melhor e o vertice x1 (2).
+        # Os limites x <= 1 saem da restricao "soma = 1".
+        F = lambda x: [x[0] ** 2 + 2 * x[1] ** 2 + 0.5 * x[2] ** 2, x[0] + x[1] + x[2]]
+        mod = modelo(3, 2, [0.8, 0.1, 0.1], 0, "max", [("=", ("y", 1), ("c", 1))])
+        r0 = resolver(mod, F, {"metodo": "slsqp"})
+        self.assertAlmostEqual(F(r0["x"])[0], 1.0, places=4)
+        r = resolver(mod, F, self.MS)
+        self.assertNotIn("aviso", r)
+        self.assertAlmostEqual(F(r["x"])[0], 2.0, places=4)
+        self.assertAlmostEqual(sum(r["x"]), 1.0, places=6)
+
+    def test_sem_limites_avisa(self):
+        F = lambda x: [(x[0] - 1) ** 2]
+        mod = modelo(1, 1, [3.0], 0, "min", [])  # x >= 0, sem limite superior
+        r = resolver(mod, F, self.MS)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertAlmostEqual(r["x"][0], 1.0, places=4)
+        self.assertIn("Multistart não rodou", r.get("aviso", ""))
+
+    def test_desligado_e_o_grg_de_sempre(self):
+        F = lambda x: [-(math.exp(-(x[0] - 2) ** 2) + 2 * math.exp(-(x[0] + 2) ** 2))]
+        mod = modelo(1, 1, [3.0], 0, "min", [], lb=[-5], ub=[5])
+        r = resolver(mod, F, dict(self.MS, multistart=False))
+        self.assertNotIn("partidas", r)
+        self.assertAlmostEqual(r["x"][0], 2.0, places=3)
+
+
 class TestesConferencia(unittest.TestCase):
     def _m(self, **k):
         base = dict(linhas=[], sentido="min", obj_indice=0, valor_alvo=0.0, n=2, lb=[0.0, 0.0],

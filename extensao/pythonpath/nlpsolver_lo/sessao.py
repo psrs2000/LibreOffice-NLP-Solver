@@ -278,7 +278,8 @@ class Solve(object):
       escala_objetivo  "auto" (padrao), "asinh" ou "nenhuma"
       passo            passo relativo da diferenca finita (padrao 1e-6)
       max_iter, ftol, tempo_max, tol_restricoes, populacao, semente,
-      tempo_sem_melhora, convergencia, polir, partida_suave, liga_desliga
+      tempo_sem_melhora, convergencia, polir, partida_suave, liga_desliga,
+      multistart, partidas
     e usada aqui:
       manter           "auto" (padrao): mantem a solucao se ela cumpre as
                        restricoes e nao piora o objetivo; "nunca": sempre
@@ -414,7 +415,8 @@ class Solve(object):
                 self.pode_pausar = False
             r["t_solver"] = time.perf_counter() - t1 - self.t_pausas
             for k in ("status", "mensagem", "metodo", "iteracoes", "tentativas", "aviso",
-                      "erro_linearidade", "pedidos", "t_externo", "geracoes", "populacao", "buscas_locais"):
+                      "erro_linearidade", "pedidos", "t_externo", "geracoes", "populacao", "buscas_locais",
+                      "partidas", "amostra"):
                 if k in fim:
                     r[k] = fim[k]
             x = fim.get("x")
@@ -581,6 +583,8 @@ def relatorio(r, nome_doc=""):
         L.append("Evolutivo: %s gerações, população %s%s" % (
             r["geracoes"], r.get("populacao", "-"),
             ", %s buscas locais com o GRG" % r["buscas_locais"] if r.get("buscas_locais") else ""))
+    if r.get("partidas"):
+        L.append("Multistart: %s partidas do GRG (%s pontos sorteados)" % (r["partidas"], r.get("amostra", 0)))
     if r.get("t_gravar") is not None:
         L.append("Tempo para gravar o modelo (janela do modelo): %.2f s (%s nomes mudaram)"
                  % (r["t_gravar"], r.get("nomes_gravados", "?")))
