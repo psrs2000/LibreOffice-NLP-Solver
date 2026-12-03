@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.6.1"
+VERSAO = "0.6.2"
 
 
 def log(*partes):
@@ -352,17 +352,22 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             T = lambda v: v
             dT = lambda v: 1.0
         s = P.sinal
-        # Partida suave (opcao "partida_suave", ligada por padrao; a busca
-        # local e o polimento do evolutivo sempre usam): o SLSQP comeca
-        # supondo curvatura 1 na escala do objetivo e, com um objetivo de
-        # milhares, o primeiro passo sai enorme e joga fora o ponto de
-        # partida (na carteira, de 8159 para 0,4). Aqui o objetivo e
-        # multiplicado por k para o primeiro passo andar no maximo 30% da
-        # largura dos limites em cada variavel. k >= 1e-3 para nao afrouxar
-        # demais o teste de convergencia (ftol).
+        # Partida suave (opcao "partida_suave", desligada por padrao; a busca
+        # local do evolutivo sempre usa): o SLSQP comeca supondo curvatura 1
+        # na escala do objetivo e, com um objetivo de milhares, o primeiro
+        # passo sai enorme e joga fora o ponto de partida. Aqui objetivo E
+        # restricoes sao multiplicados por k (o primeiro passo anda no maximo
+        # 30% da largura dos limites em cada variavel) e a tolerancia ftol
+        # tambem, para os testes de |f - f0| e das restricoes ficarem os do
+        # problema original. (Escalar so o objetivo afrouxava esses testes
+        # 1/k vezes: o GRG parava antes do otimo.) Mesmo assim o teste de
+        # otimo do SLSQP usa a curvatura suposta, e com ela "dura" o GRG pode
+        # se dar por satisfeito cedo; por isso o polimento final do evolutivo
+        # nao usa a partida suave.
+        k = 1.0
         delta = op.get("_passo_inicial")
         if delta is None:
-            delta = 0.3 if op.get("partida_suave", True) else 0.0
+            delta = 0.3 if op.get("partida_suave", False) else 0.0
         delta = float(delta or 0)
         if s and delta > 0:
             y, J = yJ(x_ini)
@@ -373,7 +378,7 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             razao = float(np.max(np.abs(g[usar]) / w[usar], initial=0.0))
             if razao > delta:
                 k = max(1e-3, delta / razao)
-                log("%s: partida suave, objetivo vezes %.3g" % (rotulo, k))
+                log("%s: partida suave, objetivo e restrições vezes %.3g" % (rotulo, k))
                 s = s * k
 
         def f(x):
@@ -387,11 +392,11 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
 
         cons = []
         if len(P.Ri):
-            cons.append({"type": "ineq", "fun": lambda x: P.residuos(x, y_de(x))[0],
-                         "jac": lambda x: P.jac_residuos(yJ(x)[1])[0]})
+            cons.append({"type": "ineq", "fun": lambda x: k * P.residuos(x, y_de(x))[0],
+                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[0]})
         if len(P.Re):
-            cons.append({"type": "eq", "fun": lambda x: P.residuos(x, y_de(x))[1],
-                         "jac": lambda x: P.jac_residuos(yJ(x)[1])[1]})
+            cons.append({"type": "eq", "fun": lambda x: k * P.residuos(x, y_de(x))[1],
+                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[1]})
         estado = {"k": 0, "x": x_ini.copy(), "melhor": None}
 
         def anotar(x, y):
@@ -418,7 +423,7 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
         try:
             res = scipy_opt.minimize(f, x_ini, jac=df, method="SLSQP",
                                      bounds=scipy_opt.Bounds(P.lb, P.ub), constraints=cons,
-                                     callback=callback, options={"maxiter": max_iter, "ftol": ftol})
+                                     callback=callback, options={"maxiter": max_iter, "ftol": ftol * k})
             x = np.clip(np.array(res.x, dtype=float), P.lb, P.ub)
             ok, msg, nit = bool(res.success), str(res.message), int(getattr(res, "nit", 0) or 0)
             if getattr(res, "status", None) == 9:
@@ -957,8 +962,11 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
         x_ini = melhor["x"] if melhor["viol"] <= tol_viol else X[ordem_pop(E, V)[0]]
         P2 = _fixar_inteiras(P, x_ini, inteiras, np)
         # Mesma escala da busca local: com "auto", o GRG tentaria de novo com o
-        # objetivo cru quando o ponto ja e otimo (nao sai do lugar).
-        op2 = dict(op, tempo_max=tempo_max or 0, escala_objetivo=escala_ls, _passo_inicial=0.3,
+        # objetivo cru quando o ponto ja e otimo (nao sai do lugar). Sem a
+        # partida suave: com ela o GRG chegou a "convergir" sem sair do lugar
+        # (8153 na carteira, onde o otimo e 8191); sem ela, do mesmo ponto,
+        # foi ao otimo, com o mesmo numero de iteracoes.
+        op2 = dict(op, tempo_max=tempo_max or 0, escala_objetivo=escala_ls, _passo_inicial=0.0,
                    _texto="polindo com o GRG: ")
         try:
             polido = resolver_slsqp(P2, plan, op2, np, scipy_opt)

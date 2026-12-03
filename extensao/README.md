@@ -43,7 +43,7 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   * tempo máximo (segundos) e iterações máximas (vazio = sem limite; no
     Evolutivo as iterações são as gerações). A pausa não conta no tempo;
   * precisão das restrições (padrão 0,000001);
-  * do GRG: "partida suave" (marcada; veja "Como resolve");
+  * do GRG: "partida suave" (desmarcada; veja "Como resolve");
   * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
     sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
     convergência (0,0001) e "refinar com o GRG durante e no fim".
@@ -137,25 +137,32 @@ python.org e do Anaconda/Miniconda.
     em que a evolução sozinha empaca.
   * Para pelo tempo máximo, pelas gerações, pela convergência ou quando o
     melhor ponto não melhora pelo "tempo máximo sem melhora". No fim, o GRG
-    refina o melhor ponto com as inteiras fixas (com tempo máximo, a
-    evolução usa até 80% dele e deixa o resto para isso).
-* **Partida suave do GRG** (opção marcada por padrão desde a 0.6.1; a busca
-  local e o polimento do evolutivo sempre usam): o SLSQP começa supondo
-  curvatura 1 na escala do objetivo. Com um objetivo
-  na casa dos milhares, o primeiro passo sai enorme e joga fora o ponto de
-  partida: na carteira, partindo de 8159,6, a primeira iteração caía para
-  0,4 e o GRG reconstruía tudo (48 iterações). Nesses casos o objetivo é
-  multiplicado por um fator calculado pelo gradiente no ponto de partida,
+    refina o melhor ponto com as inteiras fixas, sem a partida suave (com
+    tempo máximo, a evolução usa até 80% dele e deixa o resto para isso).
+* **Partida suave do GRG** (opção, desmarcada por padrão; a busca local do
+  evolutivo sempre usa): o SLSQP começa supondo curvatura 1 na escala do
+  objetivo. Com um objetivo na casa dos milhares, o primeiro passo sai
+  enorme e joga fora o ponto de partida (na carteira, partindo de 8159,6, a
+  primeira iteração caía para 0,4). Marcada, o objetivo e as restrições são
+  multiplicados por um fator calculado pelo gradiente no ponto de partida,
   para o primeiro passo andar no máximo 30% da largura dos limites em cada
-  variável: a mesma partida levou 42 iterações, subindo sempre (3993 na
-  primeira, 8042 na segunda). É o mesmo efeito de dividir o objetivo por
-  10.000 na planilha, mas calculado sozinho. Quando o primeiro passo já é
-  pequeno, nada muda (na ração: as mesmas 12 iterações e 148 avaliações).
-  Na carteira, partindo dos valores iniciais, dá as mesmas 61 iterações
-  (60,1 s contra 60,3 s), subindo sempre, e termina em 8191,459 em vez de
-  8191,463 (o teste de convergência fica um pouco mais folgado). Desmarcada,
-  o GRG faz como até a 0.5. Se o GRG parar por tempo ou por iterações, fica
-  o melhor ponto visitado, não o último.
+  variável, e a tolerância também: o objetivo sobe ao longo do solve. É o
+  mesmo efeito de dividir o objetivo por 10.000 na planilha, mas calculado
+  sozinho. Quando o primeiro passo já é pequeno, nada muda (na ração: as
+  mesmas 12 iterações).
+  * Na 0.6.1 só o objetivo era multiplicado, e isso afrouxava o teste de
+    convergência: o GRG parava antes do ótimo (8191,459 em vez de 8191,463
+    no solve; no evolutivo, até 8183,92). Com o teste certo, partindo dos
+    valores iniciais da carteira, a partida suave custa 70 iterações contra
+    61 (cerca de 15% a mais de tempo) e, partindo de pontos bons, empata
+    (46 × 47, 46 × 48, 42 × 44). Por isso ficou desmarcada por padrão.
+  * O teste de ótimo do SLSQP usa a curvatura suposta; com a partida suave
+    ela fica "dura" e o GRG pode se dar por satisfeito cedo: no polimento do
+    evolutivo ele chegou a "convergir" sem sair de 8153,46. Por isso o
+    polimento final do evolutivo não usa a partida suave (do mesmo ponto,
+    sem ela: 47 iterações até 8191,4628).
+  * Se o GRG parar por tempo ou por iterações, fica o melhor ponto
+    visitado, não o último.
 * **No fim**, a extensão confere a solução na própria planilha (restrições,
   limites e inteiros, tolerância relativa 1e-6, ou a precisão das opções).
   É essa conferência que define o botão recomendado.
@@ -296,6 +303,12 @@ várias vezes mais lento.
 | Carteira | Linux, 0.6.1, GRG partindo dos valores iniciais, partida suave **marcada × desmarcada** | SLSQP com `asinh` | 61 × 61 | 12.028 × 11.912 | 60,1 s × 60,3 s | 8191,459 × 8191,463 |
 | Carteira | **Windows 11, 0.6.1**, GRG com partida suave (fator 0,00215), partindo de 3937,92 | SLSQP com `asinh` | 61 | 12.028 | **59,0 s** (56,8 s de planilha); a 0.5.0 levou 59,6 s do mesmo ponto | **8191,459**, mantida; o objetivo sobe ao longo do solve |
 | Carteira | Linux, 0.6.0, com a janela: GRG parado aos 25 s (4181,5) e **Continuar** | SLSQP com `asinh`, partida suave | 43 | — | 25 s + **40,5 s** | **8191,46**, mantida (do zero: 61 iterações, 59 s) |
+| Carteira | Windows 11, 0.6.1, **Evolutivo** (relatado) | evolução própria + buscas locais + SLSQP com partida suave | — | — | — | **8183,92**: a busca local e o polimento "convergiram" cedo (teste de convergência afrouxado) |
+| Carteira | Linux, SciPy 1.15.3, 0.6.1, Evolutivo, tempo máximo 150 s, sementes 1, 2 e 3 | evolução própria + buscas locais + SLSQP | — | — | 122 s, 126 s | 8191,461; **8191,198** e **8190,671** (polimento "convergiu" em 3 e 7 iterações) |
+| Carteira | Linux, 0.6.2 (objetivo **e restrições** escalados), GRG dos valores iniciais, partida suave **marcada × desmarcada**, SciPy 1.15.3 e 1.18 | SLSQP com `asinh` | 70 × 60 e 70 × 61 | 13.801 × 11.708 e 13.801 × 11.912 | 65,0 × 56,7 s e 72,6 × 60,1 s | 8191,4628 em todos |
+| Carteira | Linux, 0.6.2, GRG partindo de 8153,46, 8159,59 e 8183,92, partida suave **marcada × desmarcada** | SLSQP com `asinh` | 46 × 47, 46 × 48, 42 × 44 | — | 44,5 × 47,7 s, 47,2 × 50,7 s, 41,5 × 43,7 s | 8191,4628 em todos |
+| Carteira | Linux, SciPy 1.15.3, Evolutivo, semente 3: polimento **com × sem** a partida suave | evolução própria + 2 buscas locais + SLSQP | 5 × **47** (polimento) | — | 81 s × 121 s | **8153,46** × **8191,4628** |
+| Ração | Linux, **0.6.2**, GRG e Evolutivo (semente 7, tempo máximo 30 s) | SLSQP com `asinh`; evolução própria + 2 buscas locais + SLSQP | 12; 257 gerações + 2 | — | 0,04 s; **10,0 s** (a população convergiu) | **1,487816** nos dois, restrições OK |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

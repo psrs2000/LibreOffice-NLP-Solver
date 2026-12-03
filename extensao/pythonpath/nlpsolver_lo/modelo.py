@@ -41,7 +41,7 @@ OPCOES = (
     ("solver_mni", "tempo_sem_melhora", float, 30.0, 0.0, 1e9),
     ("solver_cvg", "convergencia", float, 1e-4, 0.0, 1.0),
     ("solver_nlp_pol", "polir", bool, True, None, None),
-    ("solver_nlp_ps", "partida_suave", bool, True, None, None),
+    ("solver_nlp_ps", "partida_suave", bool, False, None, None),
 )
 
 

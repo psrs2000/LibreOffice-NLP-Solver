@@ -10,4 +10,4 @@ So biblioteca padrao (o Python que vem com o LibreOffice nao tem NumPy/SciPy):
   editor     a janela do modelo (objetivo, variaveis, restricoes, metodo)
 """
 
-VERSAO = "0.6.1"
+VERSAO = "0.6.2"

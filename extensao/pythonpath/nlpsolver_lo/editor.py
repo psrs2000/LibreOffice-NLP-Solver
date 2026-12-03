@@ -46,8 +46,8 @@ CAMPOS_OPCOES = (
     (None, "GRG Não Linear", None),
     ("partida_suave", "Partida suave (passos pequenos no começo)",
      "O GRG começa com passos de no máximo 30% da largura dos limites, para melhorar a partir do "
-     "ponto atual em vez de saltar para longe. Ajuda com objetivos grandes (milhares) e no Continuar. "
-     "Desmarcada: como nas versões até a 0.5."),
+     "ponto atual em vez de saltar para longe: o objetivo sobe ao longo do solve. Na carteira de "
+     "exemplo custou ~15% mais iterações partindo dos valores iniciais e empatou partindo de pontos bons."),
     (None, "Evolutivo", None),
     ("populacao", "Tamanho da população:", "Pontos testados por geração (5 a 100.000)."),
     ("semente", "Semente aleatória:", "0: um sorteio diferente a cada solve; outro número repete o solve."),
