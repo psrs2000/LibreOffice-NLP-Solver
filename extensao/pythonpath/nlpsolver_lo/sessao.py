@@ -278,7 +278,7 @@ class Solve(object):
       escala_objetivo  "auto" (padrao), "asinh" ou "nenhuma"
       passo            passo relativo da diferenca finita (padrao 1e-6)
       max_iter, ftol, tempo_max, tol_restricoes, populacao, semente,
-      tempo_sem_melhora, convergencia, polir
+      tempo_sem_melhora, convergencia, polir, partida_suave
     e usada aqui:
       manter           "auto" (padrao): mantem a solucao se ela cumpre as
                        restricoes e nao piora o objetivo; "nunca": sempre

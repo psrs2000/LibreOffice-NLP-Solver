@@ -43,13 +43,23 @@ CAMPOS_OPCOES = (
     ("max_iter", "Iterações máximas:", "Vazio: sem limite. No Evolutivo, conta as gerações."),
     ("tol_restricoes", "Precisão das restrições:",
      "Quanto uma restrição pode passar do limite (relativo) e ainda contar como cumprida."),
+    (None, "GRG Não Linear", None),
+    ("partida_suave", "Partida suave (passos pequenos no começo)",
+     "O GRG começa com passos de no máximo 30% da largura dos limites, para melhorar a partir do "
+     "ponto atual em vez de saltar para longe. Ajuda com objetivos grandes (milhares) e no Continuar. "
+     "Desmarcada: como nas versões até a 0.5."),
     (None, "Evolutivo", None),
     ("populacao", "Tamanho da população:", "Pontos testados por geração (5 a 100.000)."),
     ("semente", "Semente aleatória:", "0: um sorteio diferente a cada solve; outro número repete o solve."),
     ("tempo_sem_melhora", "Tempo máximo sem melhora (s):",
      "Para quando o melhor ponto não melhora por esse tempo. 0: não usa."),
     ("convergencia", "Convergência:", "Para quando a população fica parecida (0 a 1)."),
+    ("polir", "Refinar com o GRG durante e no fim (inteiras fixas)",
+     "Quando a evolução empaca, roda uma busca local curta com o GRG a partir do melhor ponto, e no "
+     "fim refina o melhor ponto. Desmarque para modelos sem derivada (SE, PROCV, ARRED...)."),
 )
+# Opcoes que sao caixas de marcar (as outras sao campos de texto)
+CAIXAS = {"polir": "c_polir", "partida_suave": "c_suave"}
 
 TITULOS_SELECAO = {
     "e_obj": "Selecione a célula do objetivo",
@@ -565,7 +575,7 @@ class JanelaModelo(object):
 
 class JanelaOpcoes(object):
     """Opcoes do solve (as do Solver do Excel). executar() devolve as opcoes
-    (chave -> texto, ou bool para polir) ou None se cancelou."""
+    (chave -> texto, ou bool para as caixas de marcar) ou None se cancelou."""
 
     LARGURA = 250
 
@@ -599,17 +609,15 @@ class JanelaOpcoes(object):
                 self._modelo("FixedLine", "g_%d" % y, 6, y, L - 12, 10, Label=rotulo)
                 y += 13
                 continue
+            if chave in CAIXAS:
+                self._modelo("CheckBox", CAIXAS[chave], 14, y + 1, L - 22, 10, Label=rotulo, HelpText=dica,
+                             State=1 if self.opcoes.get(chave, True) else 0)
+                y += 16
+                continue
             self._modelo("FixedText", "r_" + chave, 14, y + 2, 140, 10, Label=rotulo, HelpText=dica)
             self._modelo("Edit", "e_" + chave, 156, y, L - 8 - 156, 13, HelpText=dica,
                          Text=str(self.opcoes.get(chave, "")))
             y += 16
-        self._modelo("CheckBox", "c_polir", 14, y + 1, L - 22, 10,
-                     Label="Refinar com o GRG durante e no fim (inteiras fixas)",
-                     HelpText="Quando a evolução empaca, roda uma busca local curta com o GRG a partir "
-                              "do melhor ponto, e no fim refina o melhor ponto. Desmarque para modelos "
-                              "sem derivada (SE, PROCV, ARRED...).",
-                     State=1 if self.opcoes.get("polir", True) else 0)
-        y += 16
         self._modelo("FixedText", "nota", 8, y, L - 16, 20, MultiLine=True,
                      Label="Tempo e iterações vazios: sem limite. Passe o mouse sobre cada opção "
                            "para ver o que ela faz.")
@@ -631,15 +639,16 @@ class JanelaOpcoes(object):
     def _coletar(self):
         op = dict(self.opcoes)
         for chave, _, _ in CAMPOS_OPCOES:
-            if chave is not None:
+            if chave in CAIXAS:
+                op[chave] = self.dm.getByName(CAIXAS[chave]).State == 1
+            elif chave is not None:
                 op[chave] = self.dm.getByName("e_" + chave).Text.strip()
-        op["polir"] = self.dm.getByName("c_polir").State == 1
         return op
 
     def _padroes(self):
         for chave, valor in M.opcoes_padrao().items():
-            if chave == "polir":
-                self.dm.getByName("c_polir").State = 1 if valor else 0
+            if chave in CAIXAS:
+                self.dm.getByName(CAIXAS[chave]).State = 1 if valor else 0
             else:
                 self.dm.getByName("e_" + chave).Text = valor
 
@@ -668,8 +677,8 @@ class JanelaOpcoes(object):
             # Testes: preenche os campos e "clica" sem mostrar a janela.
             valores = teste[0] if teste else {}
             for chave, valor in (valores or {}).items():
-                if chave == "polir":
-                    self.dm.getByName("c_polir").State = 1 if valor else 0
+                if chave in CAIXAS:
+                    self.dm.getByName(CAIXAS[chave]).State = 1 if valor else 0
                 else:
                     self.dm.getByName("e_" + chave).Text = str(valor)
             botao = teste[1] if len(teste) > 1 else "ok"

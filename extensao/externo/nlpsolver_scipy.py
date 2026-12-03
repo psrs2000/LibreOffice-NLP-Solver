@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.6.0"
+VERSAO = "0.6.1"
 
 
 def log(*partes):
@@ -352,14 +352,18 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             T = lambda v: v
             dT = lambda v: 1.0
         s = P.sinal
-        # Partida suave (busca local do evolutivo, polimento, Continuar): o
-        # SLSQP comeca supondo curvatura 1 na escala do objetivo e, com um
-        # objetivo de milhares, o primeiro passo sai enorme e joga fora o
-        # ponto de partida (na carteira, de 8159 para 0,4). Aqui o objetivo e
-        # multiplicado por k para o primeiro passo andar no maximo
-        # "_passo_inicial" da largura dos limites em cada variavel. k >= 1e-3
-        # para nao afrouxar demais o teste de convergencia (ftol).
-        delta = float(op.get("_passo_inicial") or 0)
+        # Partida suave (opcao "partida_suave", ligada por padrao; a busca
+        # local e o polimento do evolutivo sempre usam): o SLSQP comeca
+        # supondo curvatura 1 na escala do objetivo e, com um objetivo de
+        # milhares, o primeiro passo sai enorme e joga fora o ponto de
+        # partida (na carteira, de 8159 para 0,4). Aqui o objetivo e
+        # multiplicado por k para o primeiro passo andar no maximo 30% da
+        # largura dos limites em cada variavel. k >= 1e-3 para nao afrouxar
+        # demais o teste de convergencia (ftol).
+        delta = op.get("_passo_inicial")
+        if delta is None:
+            delta = 0.3 if op.get("partida_suave", True) else 0.0
+        delta = float(delta or 0)
         if s and delta > 0:
             y, J = yJ(x_ini)
             g = dT(float(y[P.obj])) * J[P.obj]

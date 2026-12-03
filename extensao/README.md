@@ -43,6 +43,7 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   * tempo máximo (segundos) e iterações máximas (vazio = sem limite; no
     Evolutivo as iterações são as gerações). A pausa não conta no tempo;
   * precisão das restrições (padrão 0,000001);
+  * do GRG: "partida suave" (marcada; veja "Como resolve");
   * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
     sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
     convergência (0,0001) e "refinar com o GRG durante e no fim".
@@ -138,8 +139,9 @@ python.org e do Anaconda/Miniconda.
     melhor ponto não melhora pelo "tempo máximo sem melhora". No fim, o GRG
     refina o melhor ponto com as inteiras fixas (com tempo máximo, a
     evolução usa até 80% dele e deixa o resto para isso).
-* **Partida suave do GRG** (busca local, polimento e **Continuar**): o
-  SLSQP começa supondo curvatura 1 na escala do objetivo. Com um objetivo
+* **Partida suave do GRG** (opção marcada por padrão desde a 0.6.1; a busca
+  local e o polimento do evolutivo sempre usam): o SLSQP começa supondo
+  curvatura 1 na escala do objetivo. Com um objetivo
   na casa dos milhares, o primeiro passo sai enorme e joga fora o ponto de
   partida: na carteira, partindo de 8159,6, a primeira iteração caía para
   0,4 e o GRG reconstruía tudo (48 iterações). Nesses casos o objetivo é
@@ -147,8 +149,13 @@ python.org e do Anaconda/Miniconda.
   para o primeiro passo andar no máximo 30% da largura dos limites em cada
   variável: a mesma partida levou 42 iterações, subindo sempre (3993 na
   primeira, 8042 na segunda). É o mesmo efeito de dividir o objetivo por
-  10.000 na planilha, mas calculado sozinho. Se o GRG parar por tempo ou
-  por iterações, fica o melhor ponto visitado, não o último.
+  10.000 na planilha, mas calculado sozinho. Quando o primeiro passo já é
+  pequeno, nada muda (na ração: as mesmas 12 iterações e 148 avaliações).
+  Na carteira, partindo dos valores iniciais, dá as mesmas 61 iterações
+  (60,1 s contra 60,3 s), subindo sempre, e termina em 8191,459 em vez de
+  8191,463 (o teste de convergência fica um pouco mais folgado). Desmarcada,
+  o GRG faz como até a 0.5. Se o GRG parar por tempo ou por iterações, fica
+  o melhor ponto visitado, não o último.
 * **No fim**, a extensão confere a solução na própria planilha (restrições,
   limites e inteiros, tolerância relativa 1e-6, ou a precisão das opções).
   É essa conferência que define o botão recomendado.
@@ -286,6 +293,7 @@ várias vezes mais lento.
 | Ração | Linux, 0.6.0, **Evolutivo** (população 100, semente 7, tempo máximo 30 s) | evolução própria + 2 buscas locais + SLSQP | 454 gerações + 17 | — | **19,8 s** (a população convergiu) | **1,4878155**, restrições OK |
 | Carteira | Linux, GRG partindo de **8159,59** (ponto bom) | SLSQP com `asinh` | **48** | — | 45,7 s | 8191,46; a **1ª iteração caía para 0,4** |
 | Carteira | Linux, 0.6.0, o mesmo com a **partida suave** | SLSQP com `asinh` | **42** | 8.290 | 41,4 s | 8191,46; sobe sempre (3993, 8042, 8047...) |
+| Carteira | Linux, 0.6.1, GRG partindo dos valores iniciais, partida suave **marcada × desmarcada** | SLSQP com `asinh` | 61 × 61 | 12.028 × 11.912 | 60,1 s × 60,3 s | 8191,459 × 8191,463 |
 | Carteira | Linux, 0.6.0, com a janela: GRG parado aos 25 s (4181,5) e **Continuar** | SLSQP com `asinh`, partida suave | 43 | — | 25 s + **40,5 s** | **8191,46**, mantida (do zero: 61 iterações, 59 s) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo

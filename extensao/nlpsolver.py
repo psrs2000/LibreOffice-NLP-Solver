@@ -98,12 +98,7 @@ def resolver_interativo(ctx, doc, extra=None):
     original = None
     rodada = 0
     while True:
-        opcoes = {"manter": "perguntar"}
-        if rodada:
-            # Continuar: o GRG parte do ponto achado com passos pequenos, para
-            # melhorar a partir dele em vez de saltar para longe.
-            opcoes["_passo_inicial"] = 0.3
-        solve = sessao.Solve(doc, opcoes, original=original)
+        solve = sessao.Solve(doc, {"manter": "perguntar"}, original=original)
         janela = JanelaSolve(ctx, doc, os.path.basename(nome), rodada=rodada)
         escolha = janela.executar(solve)
         r = solve.r

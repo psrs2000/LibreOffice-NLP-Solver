@@ -244,6 +244,7 @@ def main():
                   % (mt.objetivo, mt.sentido, mt.valor, mt.variaveis, mt.nao_negativo, mt.motor))
             for r in mt.restricoes:
                 print("  " + M.descrever_restricao(*r))
+            print("  opções: %s" % json.dumps(mt.opcoes, ensure_ascii=False, sort_keys=True))
         base = os.path.splitext(os.path.basename(copia))[0]
         rel = os.path.join(tmp, "nlpsolver", "solve_%s" % base)
         if os.path.exists(rel + ".json"):
