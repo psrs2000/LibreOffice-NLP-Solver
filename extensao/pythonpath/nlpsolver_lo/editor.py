@@ -57,9 +57,13 @@ CAMPOS_OPCOES = (
     ("polir", "Refinar com o GRG durante e no fim (inteiras fixas)",
      "Quando a evolução empaca, roda uma busca local curta com o GRG a partir do melhor ponto, e no "
      "fim refina o melhor ponto. Desmarque para modelos sem derivada (SE, PROCV, ARRED...)."),
+    ("liga_desliga", "Modelo de liga/desliga (custo fixo, faixas)",
+     "Variáveis podem parar exatamente no limite (zero de verdade) e o conserto das restrições "
+     "lineares não religa as que estão no limite. Ajuda com custo fixo (SE) e faixas (PROCV); "
+     "num modelo contínuo pode deixar o evolutivo mais lento."),
 )
 # Opcoes que sao caixas de marcar (as outras sao campos de texto)
-CAIXAS = {"polir": "c_polir", "partida_suave": "c_suave"}
+CAIXAS = {"polir": "c_polir", "partida_suave": "c_suave", "liga_desliga": "c_liga"}
 
 TITULOS_SELECAO = {
     "e_obj": "Selecione a célula do objetivo",

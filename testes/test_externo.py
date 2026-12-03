@@ -338,6 +338,32 @@ class TestesEvolutivo(unittest.TestCase):
         for a, b in zip(r["x"], alvo):
             self.assertAlmostEqual(a, b, places=4)
 
+    def test_custo_fixo_liga_desliga(self):
+        # Custo fixo com SE(q > 0; fixo; 0): o otimo usa so o fornecedor 3
+        # (300 + 1,5 * 120 = 480). Precisa do zero exato (a mutacao encosta
+        # no limite) e de o conserto de "soma >= 120" nao religar os outros.
+        fixo, var = [400.0, 150.0, 300.0], [1.0, 3.0, 1.5]
+        F = lambda x: [sum((f if q > 0 else 0.0) + v * q for f, v, q in zip(fixo, var, x)), sum(x)]
+        mod = modelo(3, 2, [40, 40, 40], 0, "min", [(">=", ("y", 1), ("c", 120))], lb=[0] * 3, ub=[200] * 3)
+        r = resolver(mod, F, dict(self.EV, tempo_sem_melhora=3.0, liga_desliga=True))
+        self.assertAlmostEqual(F(r["x"])[0], 480.0, delta=1e-3, msg=r)
+        self.assertEqual(r["x"][:2], [0.0, 0.0], r)
+
+    def test_frete_por_faixas(self):
+        # Frete por faixas (como PROCV): tudo na fabrica 2 (2 * 100 + 260 = 460)
+        def frete(q):
+            if q <= 0:
+                return 0.0
+            for lim, c in ((10, 50.0), (30, 120.0), (60, 200.0)):
+                if q <= lim:
+                    return c
+            return 260.0
+        cu = [3.0, 2.0, 2.5, 4.0]
+        F = lambda x: [sum(c * q + frete(q) for c, q in zip(cu, x)), sum(x)]
+        mod = modelo(4, 2, [25] * 4, 0, "min", [("=", ("y", 1), ("c", 100))], lb=[0] * 4, ub=[100] * 4)
+        r = resolver(mod, F, dict(self.EV, tempo_sem_melhora=3.0, liga_desliga=True))
+        self.assertAlmostEqual(F(r["x"])[0], 460.0, delta=1e-3, msg=r)
+
     def test_precisa_de_limites(self):
         F = lambda x: [x[0] ** 2]
         mod = modelo(1, 1, [1], 0, "min", [])  # ub infinito

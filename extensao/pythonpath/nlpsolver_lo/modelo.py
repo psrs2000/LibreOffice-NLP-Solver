@@ -42,6 +42,7 @@ OPCOES = (
     ("solver_cvg", "convergencia", float, 1e-4, 0.0, 1.0),
     ("solver_nlp_pol", "polir", bool, True, None, None),
     ("solver_nlp_ps", "partida_suave", bool, False, None, None),
+    ("solver_nlp_ld", "liga_desliga", bool, False, None, None),
 )
 
 

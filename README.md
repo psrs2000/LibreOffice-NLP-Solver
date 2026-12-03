@@ -45,7 +45,7 @@ Precisa de um Python com SciPy (`py -m pip install scipy`). Detalhes em [extensa
 | 3, parte 1 | pronta e testada no Windows (0.3.1) | Janela do solve: progresso, botão Parar, escolha entre manter a solução e restaurar os valores originais |
 | 3, parte 2 | pronta e testada no Windows (0.4.0) | Janela do modelo (objetivo, variáveis, restrições e método), como a do Solver do Excel, com seleção das células pelo mouse |
 | 4 | pronta e testada no Windows (0.5.1) | Método Evolutivo (evolução diferencial, com inteiras e polimento pelo GRG), janela de Opções, pausa com **Continuar** depois do Parar, Continuar a partir do ponto achado, Python aberto com antecedência |
-| 4, ajustes | pronta (0.6.2), a testar no Windows | Evolutivo próprio com busca local pelo GRG quando empaca e restrições lineares cumpridas por conserto (resolve a carteira); partida suave do GRG (opção, desmarcada por padrão desde a 0.6.2); polimento do evolutivo sem a partida suave |
+| 4, ajustes | pronta (0.6.3), a testar no Windows | Evolutivo próprio com busca local pelo GRG quando empaca e restrições lineares cumpridas por conserto (resolve a carteira); partida suave do GRG (opção, desmarcada por padrão desde a 0.6.2); polimento do evolutivo sem a partida suave; opção "modelo de liga/desliga" do evolutivo (0.6.3) |
 
 ## Estrutura do repositório
 

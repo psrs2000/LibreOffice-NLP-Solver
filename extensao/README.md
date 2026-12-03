@@ -46,7 +46,8 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
   * do GRG: "partida suave" (desmarcada; veja "Como resolve");
   * do Evolutivo: tamanho da população (100), semente aleatória (0 = um
     sorteio diferente a cada solve), tempo máximo sem melhora (30 s),
-    convergência (0,0001) e "refinar com o GRG durante e no fim".
+    convergência (0,0001), "refinar com o GRG durante e no fim" (marcada) e
+    "modelo de liga/desliga" (desmarcada; veja "Como resolve").
 
   Passe o mouse sobre cada opção para ver o que ela faz. **Padrões** volta
   aos valores padrão.
@@ -135,6 +136,19 @@ python.org e do Anaconda/Miniconda.
     a evolução). O ponto achado volta para a população. É o que faz o
     evolutivo andar em objetivos de "crista estreita", como o da carteira,
     em que a evolução sozinha empaca.
+  * **Modelo de liga/desliga** (opção, desmarcada por padrão, desde a
+    0.6.3): para custo fixo (`SE(x>0; fixo; 0)`) e faixas (`PROCV`), em que
+    uma variável precisa ser **exatamente** zero. Marcada, quando a mutação
+    passa de um limite, metade das vezes a variável fica exatamente nele
+    (desmarcada, fica no meio do caminho, e um 0 vira 0,0000023, que já
+    cobra o frete da primeira faixa); e o conserto das restrições lineares
+    mexe primeiro só nas variáveis que não estão num limite (desmarcada, a
+    diferença de "soma >= 120" é espalhada por todas, e os fornecedores
+    desligados voltam a ser ligados). Em 5 sementes: frete por faixas,
+    ótimo em 5 de 5 (desmarcada: 1 de 5); custo fixo, 5 de 5 (0 de 5). Numa
+    carteira contínua de 32 fundos (11 livres) ela não ajudou e pode deixar
+    o evolutivo mais lento, por isso fica desmarcada; desmarcada, o
+    evolutivo faz exatamente o que fazia na 0.6.2.
   * Para pelo tempo máximo, pelas gerações, pela convergência ou quando o
     melhor ponto não melhora pelo "tempo máximo sem melhora". No fim, o GRG
     refina o melhor ponto com as inteiras fixas, sem a partida suave (com
@@ -309,6 +323,10 @@ várias vezes mais lento.
 | Carteira | Linux, 0.6.2, GRG partindo de 8153,46, 8159,59 e 8183,92, partida suave **marcada × desmarcada** | SLSQP com `asinh` | 46 × 47, 46 × 48, 42 × 44 | — | 44,5 × 47,7 s, 47,2 × 50,7 s, 41,5 × 43,7 s | 8191,4628 em todos |
 | Carteira | Linux, SciPy 1.15.3, Evolutivo, semente 3: polimento **com × sem** a partida suave | evolução própria + 2 buscas locais + SLSQP | 5 × **47** (polimento) | — | 81 s × 121 s | **8153,46** × **8191,4628** |
 | Ração | Linux, **0.6.2**, GRG e Evolutivo (semente 7, tempo máximo 30 s) | SLSQP com `asinh`; evolução própria + 2 buscas locais + SLSQP | 12; 257 gerações + 2 | — | 0,04 s; **10,0 s** (a população convergiu) | **1,487816** nos dois, restrições OK |
+| Carteira de 32 fundos (11 livres, soma 1), máx. AS7, partindo de pesos iguais | Linux, 0.6.3, GRG | SLSQP com `asinh` | 5 | 172 | 0,9 s | **1,5913**: ótimo local (o melhor é 1,7406) |
+| Carteira de 32 fundos, máx. AS7, Evolutivo, sementes 1 a 5, 10 s sem melhora | Linux, 0.6.2 × liga/desliga marcada × só "encostar no limite" | evolução própria + buscas locais + SLSQP | 21 a 65 gerações | — | 22 a 35 s × 19 a 44 s × 22 a 25 s | 1,7406 em **3 × 2 × 1** de 5 sementes (nas outras, 1,5913) |
+| Carteira de 32 fundos, máx. AS3 (R²), Evolutivo, sementes 1 a 5 | Linux, 0.6.2 × liga/desliga marcada × só "encostar no limite" | evolução própria + buscas locais + SLSQP | 21 a 42 gerações | — | média 24,6 s × 25,5 s × 32,1 s | 0,881842 em todas (o GRG dá o mesmo em 3,7 s) |
+| Frete por faixas e custo fixo (modelos de teste, 4 e 3 variáveis), sementes 1 a 5 | Linux, 0.6.3, liga/desliga desmarcada × marcada | evolução própria + SLSQP | — | — | 1 a 4 s | frete: ótimo 460 em 1 × **5** de 5; custo fixo: ótimo 480 em 0 × **5** de 5 |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

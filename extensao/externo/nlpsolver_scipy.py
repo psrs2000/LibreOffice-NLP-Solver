@@ -33,7 +33,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.6.2"
+VERSAO = "0.6.3"
 
 
 def log(*partes):
@@ -524,7 +524,7 @@ def _linhas_lineares(P, plan, np, rng, tol=1e-6):
     return A[:ne][eq], b[:ne][eq], A[ne:][ineq], b[ne:][ineq]
 
 
-def _reparador(P, lin, livre, np, voltas=30):
+def _reparador(P, lin, livre, np, voltas=30, preservar=False):
     """Funcao que leva cada ponto (linhas de X) ao ponto mais proximo que
     cumpre as restricoes lineares, mexendo so nas variaveis livres: projecao
     exata em cada restricao (com os limites), repetida em ciclo. Nao avalia
@@ -538,9 +538,48 @@ def _reparador(P, lin, livre, np, voltas=30):
         return None
     lb, ub = P.lb, P.ub
 
+    def _passo(Y, g, D, a, b, igual):
+        # a.x + b = 0 (ou >= 0) com lb <= x <= ub, andando na direcao D de
+        # cada linha: x(t) = clip(Y - t D), e a.x(t) + b cai com t.
+        aD = D @ a
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t0 = g / aD
+        # Caso comum: o passo exato sem bater em limite nenhum.
+        Z = Y - t0[:, None] * D
+        dentro = np.all((Z >= lb) & (Z <= ub), axis=1) & np.isfinite(t0)
+        if not dentro.all():
+            # Os que batem em limites: g(t) = a.clip(x - t D) + b e linear por
+            # partes e nao cresce; Newton (que acha a raiz em poucos passos)
+            # protegido por bissecao no intervalo [lo, hi].
+            F, Df = Y[~dentro], D[~dentro]
+            mov = Df != 0
+            with np.errstate(divide="ignore", invalid="ignore"):
+                t1 = np.where(mov, (F - ub) / Df, np.nan)
+                t2 = np.where(mov, (F - lb) / Df, np.nan)
+            lo = np.nanmin(np.minimum(t1, t2), axis=1)
+            hi = np.nanmax(np.maximum(t1, t2), axis=1)
+            t = np.clip(np.nan_to_num(t0[~dentro]), lo, hi)
+            tol_g = 1e-12 * (1.0 + abs(b))
+            for _ in range(60):
+                W = F - t[:, None] * Df
+                gt = np.clip(W, lb, ub) @ a + b
+                acima = gt > 0
+                lo = np.where(acima, t, lo)
+                hi = np.where(acima, hi, t)
+                if np.all(np.abs(gt) <= tol_g):
+                    break
+                livre_t = (W > lb) & (W < ub)
+                inclin = (livre_t * (a * Df)).sum(axis=1)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    tn = t + gt / inclin
+                ruim = ~np.isfinite(tn) | (tn <= lo) | (tn >= hi)
+                t = np.where(ruim, 0.5 * (lo + hi), tn)
+            # Para ">=", fica do lado em que a.x + b >= 0.
+            t = np.where(gt >= 0, t, lo) if not igual else t
+            Z[~dentro] = np.clip(F - t[:, None] * Df, lb, ub)
+        return np.clip(Z, lb, ub)
+
     def projetar(X, a, d, b, igual, ad, nz):
-        # a.x + b = 0 (ou >= 0) com lb <= x <= ub, andando so nas livres:
-        # x(t) = clip(X - t d), e a.x(t) + b cai com t (d = a nas livres).
         # Violacoes de arredondamento (1e-9 relativo) ficam como estao: num
         # vertice com varias restricoes ativas, projetar uma de cada vez faz o
         # ponto escorregar pela quina (o otimo do GRG andava 0,004 por causa
@@ -551,40 +590,22 @@ def _reparador(P, lin, livre, np, voltas=30):
         if not alvo.any():
             return X
         Y = X[alvo]
-        # Caso comum: o passo exato sem bater em limite nenhum.
-        t0 = g[alvo] / ad
-        Z = Y - t0[:, None] * d
-        dentro = np.all((Z >= lb) & (Z <= ub), axis=1)
-        if not dentro.all():
-            # Os que batem em limites: g(t) = a.clip(x - t d) + b e linear por
-            # partes e nao cresce; Newton (que acha a raiz em poucos passos)
-            # protegido por bissecao no intervalo [lo, hi].
-            F = Y[~dentro]
-            t1 = (F[:, nz] - ub[nz]) / d[nz]
-            t2 = (F[:, nz] - lb[nz]) / d[nz]
-            lo = np.minimum(t1, t2).min(axis=1)
-            hi = np.maximum(t1, t2).max(axis=1)
-            t = np.clip(t0[~dentro], lo, hi)
-            tol_g = 1e-12 * (1.0 + abs(b))
-            for _ in range(60):
-                W = F - t[:, None] * d
-                gt = np.clip(W, lb, ub) @ a + b
-                acima = gt > 0
-                lo = np.where(acima, t, lo)
-                hi = np.where(acima, hi, t)
-                if np.all(np.abs(gt) <= tol_g):
-                    break
-                livre_t = (W > lb) & (W < ub)
-                inclin = (livre_t * (a * d)).sum(axis=1)
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    tn = t + gt / inclin
-                ruim = ~np.isfinite(tn) | (tn <= lo) | (tn >= hi)
-                t = np.where(ruim, 0.5 * (lo + hi), tn)
-            # Para ">=", fica do lado em que a.x + b >= 0.
-            t = np.where(gt >= 0, t, lo) if not igual else t
-            Z[~dentro] = np.clip(F - t[:, None] * d, lb, ub)
+        if not preservar:
+            Z = _passo(Y, g[alvo], np.broadcast_to(d, Y.shape), a, b, igual)
+        else:
+            # Modelo de liga/desliga: primeiro sem tirar do limite as
+            # variaveis que estao nele (o zero continua zero); se nao der,
+            # com todas.
+            D = np.where((Y > lb) & (Y < ub), d, 0.0)
+            sem = ~np.any(D != 0, axis=1)
+            D[sem] = d
+            Z = _passo(Y, g[alvo], D, a, b, igual)
+            gz = Z @ a + b
+            falta = ~np.isfinite(gz) | (np.abs(gz) > tol if igual else gz < -tol)
+            if falta.any():
+                Z[falta] = _passo(Y[falta], g[alvo][falta], np.broadcast_to(d, Y[falta].shape), a, b, igual)
         X = X.copy()
-        X[alvo] = np.clip(Z, lb, ub)
+        X[alvo] = Z
         return X
 
     iguais = [l for l in linhas if l[3]]
@@ -652,6 +673,11 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
     convergencia = float(op.get("convergencia", 1e-4) or 0)
     tol_viol = float(op.get("tol_restricoes", 1e-6))
     polir = bool(op.get("polir", True))
+    # Modelo de liga/desliga (custo fixo, faixas de PROCV): a mutacao pode
+    # parar exatamente no limite e o conserto nao religa quem esta nele.
+    # Desligado por padrao: num modelo continuo (a carteira de 32 fundos)
+    # deixou o evolutivo mais lento.
+    liga_desliga = bool(op.get("liga_desliga", False))
     # Igualdades: o evolutivo quase nunca cai exatamente nelas; ele trabalha
     # com uma folga e o GRG (se houver) aperta.
     folga_igual = float(op.get("folga_igualdade", 1e-4)) if polir else tol_viol
@@ -671,7 +697,7 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
         lin = _linhas_lineares(P, plan, np, rng)
         if lin is not None:
             livre = (P.ub > P.lb) & ~inteiras
-            reparar = _reparador(P, lin, livre, np)
+            reparar = _reparador(P, lin, livre, np, preservar=liga_desliga)
     except ErroPlanilha:
         reparar = None
     if reparar is not None:
@@ -901,8 +927,15 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
                     break
                 r2[igual] = (linhas[igual] + rng.integers(1, S, int(igual.sum()))) % S
             Vt = X + Fn[:, None] * (X[pb] - X) + Fn[:, None] * (X[r1] - X[r2])
-            Vt = np.where(Vt < P.lb, 0.5 * (X + P.lb), Vt)
-            Vt = np.where(Vt > P.ub, 0.5 * (X + P.ub), Vt)
+            if liga_desliga:
+                # Metade das vezes fica exatamente no limite: 0 vira 0 de
+                # verdade, e nao 0,0000023 (que ja cobraria um frete).
+                no_limite = rng.random((S, n)) < 0.5
+                Vt = np.where(Vt < P.lb, np.where(no_limite, P.lb, 0.5 * (X + P.lb)), Vt)
+                Vt = np.where(Vt > P.ub, np.where(no_limite, P.ub, 0.5 * (X + P.ub)), Vt)
+            else:
+                Vt = np.where(Vt < P.lb, 0.5 * (X + P.lb), Vt)
+                Vt = np.where(Vt > P.ub, 0.5 * (X + P.ub), Vt)
             cruza = rng.random((S, n)) < CRn[:, None]
             cruza[linhas, rng.integers(0, n, S)] = True
             U = ajustar(np.where(cruza, Vt, X))
