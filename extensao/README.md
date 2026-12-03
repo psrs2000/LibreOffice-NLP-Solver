@@ -294,6 +294,7 @@ várias vezes mais lento.
 | Carteira | Linux, GRG partindo de **8159,59** (ponto bom) | SLSQP com `asinh` | **48** | — | 45,7 s | 8191,46; a **1ª iteração caía para 0,4** |
 | Carteira | Linux, 0.6.0, o mesmo com a **partida suave** | SLSQP com `asinh` | **42** | 8.290 | 41,4 s | 8191,46; sobe sempre (3993, 8042, 8047...) |
 | Carteira | Linux, 0.6.1, GRG partindo dos valores iniciais, partida suave **marcada × desmarcada** | SLSQP com `asinh` | 61 × 61 | 12.028 × 11.912 | 60,1 s × 60,3 s | 8191,459 × 8191,463 |
+| Carteira | **Windows 11, 0.6.1**, GRG com partida suave (fator 0,00215), partindo de 3937,92 | SLSQP com `asinh` | 61 | 12.028 | **59,0 s** (56,8 s de planilha); a 0.5.0 levou 59,6 s do mesmo ponto | **8191,459**, mantida; o objetivo sobe ao longo do solve |
 | Carteira | Linux, 0.6.0, com a janela: GRG parado aos 25 s (4181,5) e **Continuar** | SLSQP com `asinh`, partida suave | 43 | — | 25 s + **40,5 s** | **8191,46**, mantida (do zero: 61 iterações, 59 s) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
