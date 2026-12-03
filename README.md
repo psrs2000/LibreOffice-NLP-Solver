@@ -43,7 +43,7 @@ Precisa de um Python com SciPy (`py -m pip install scipy`). Detalhes em [extensa
 | [1](fase1/README.md) | concluída (medida no Windows) | Medição do custo de recálculo e do canal de texto, antes de construir a janela |
 | [2](extensao/README.md) | concluída (validada no Windows) | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
 | 3, parte 1 | pronta e testada no Windows (0.3.1) | Janela do solve: progresso, botão Parar, escolha entre manter a solução e restaurar os valores originais |
-| 3, parte 2 | pronta (0.4.0), falta testar no Windows | Janela do modelo (objetivo, variáveis, restrições e método), como a do Solver do Excel, com seleção das células pelo mouse |
+| 3, parte 2 | pronta e testada no Windows (0.4.0) | Janela do modelo (objetivo, variáveis, restrições e método), como a do Solver do Excel, com seleção das células pelo mouse |
 
 ## Estrutura do repositório
 

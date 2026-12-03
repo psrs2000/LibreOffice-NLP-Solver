@@ -201,6 +201,8 @@ várias vezes mais lento.
 | Carteira | Windows 11, com a janela, **sem os gráficos** (0.3.0) | SLSQP com `asinh` | 69 | 13.891 | 102 s | **8191,46**, mantida |
 | Carteira | Linux, com a janela e os **gráficos à vista** (0.3.1) | SLSQP com `asinh` | 61 | 11.912 | **53 s** | **8191,46**, mantida; janela: 487 atualizações, 0,14 s no total |
 | Carteira | Windows 11, com a janela e **os gráficos** (0.3.1), outro ponto inicial | SLSQP com `asinh` | 74 | 14.478 | **75 s** (72 s de planilha) | **8191,46**, mantida; janela: 663 atualizações, 0,37 s no total |
+| Ração | Windows 11, modelo montado na **janela do modelo** (0.4.0), método GRG | SLSQP com `asinh` | 12 | 148 | 0,8 s (0,7 s é abrir o Python) | **1,487816**, restrições OK |
+| Carteira | Windows 11, pela **janela do modelo** (0.4.0), partindo de 3937,92 | SLSQP com `asinh` | 61 | 11.904 | **65 s** (56 s de planilha) | **8191,46**, mantida |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
@@ -223,6 +225,11 @@ da carteira na planilha, o solve fez só 695 avaliações em 5 minutos
 mesmo efeito apareceu no Linux com os gráficos à vista (`testar_janela.py
 --ver HE10`): 0,3 s por atualização. Com a trava, 53 s no Linux e, no
 Windows, 4,9 ms por avaliação, o mesmo custo de sem a janela (Fase 2).
+
+No Windows (LibreOffice 26.8), a ração com o modelo montado na janela do
+modelo e a carteira resolvida pelo botão Resolver dessa janela chegaram aos
+mesmos ótimos. A ração ficou com o método GRG; o SLSQP achou o mesmo ponto
+que o HiGHS em 12 iterações.
 
 Testes da janela do modelo no Linux (LibreOffice 24.2), com cliques e
 digitação de verdade: numa cópia da ração sem modelo nenhum, o modelo
