@@ -103,13 +103,21 @@ linhas `a REL b`, onde `a` e `b` são `["x", j]`, `["y", k]` ou
   `--salvar-em`. No Windows, rode com o `python.exe` da pasta `program` do
   LibreOffice.
 
-### Resultados nos casos de referência (Linux, dentro do LibreOffice)
+### Resultados nos casos de referência
 
-| Caso | Método | Iterações | Avaliações | Tempo | Resultado |
-|---|---|---|---|---|---|
-| Ração | LP (HiGHS) | 7 | 14 | 0,4 s (0,39 s é abrir o Python) | **1,487816**, restrições OK |
-| Carteira | SLSQP com `asinh` | 61 | 11.912 | 75 s (73 s de planilha) | **8191,46**, restrições OK, 38 ativos |
+| Caso | Onde | Método | Iterações | Avaliações | Tempo | Resultado |
+|---|---|---|---|---|---|---|
+| Ração | Windows 11, pelo menu | LP (HiGHS) | 7 | 14 | 0,8 s (0,78 s é abrir o Python) | **1,487816**, restrições OK |
+| Ração | Linux, linha de comando | LP (HiGHS) | 7 | 14 | 0,4 s | **1,487816** |
+| Carteira | Windows 11, pelo menu | SLSQP com `asinh` | 59 | 11.712 | **60 s** (56 s de planilha) | **8191,46**, restrições OK, 38 ativos |
+| Carteira | Linux, linha de comando | SLSQP com `asinh` | 61 | 11.912 | 75 s | **8191,46** |
 
-Os dois resultados batem com as referências da Fase 1. Pelo caminho da
-extensão instalada (`unopkg` + menu) deu o mesmo. No Windows a avaliação da
-carteira foi mais rápida na Fase 1, então o solve deve levar perto de 50 s.
+No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
+`py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
+da carteira estava salva com o motor linear marcado. A extensão percebeu na
+conferência de linearidade que o modelo não é linear e passou sozinha para o
+SLSQP.
+
+Na carteira, 95% do tempo é recálculo da planilha (4,8 ms por avaliação no
+Windows). Cada iteração do SLSQP precisa de um gradiente, que custa 196
+avaliações (uma por variável).

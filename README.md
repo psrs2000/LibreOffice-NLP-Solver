@@ -40,7 +40,7 @@ planilha que tenha um modelo do Solver salvo. Precisa de um Python com SciPy
 | Fase | Situação | Conteúdo |
 |---|---|---|
 | [1](fase1/README.md) | concluída (medida no Windows) | Medição do custo de recálculo e do canal de texto, antes de construir a janela |
-| [2](extensao/README.md) | pronta, falta testar no Windows | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
+| [2](extensao/README.md) | concluída (validada no Windows) | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
 | 3 | próxima | Janela do solver, progresso, botão Parar e opções |
 
 ## Estrutura do repositório

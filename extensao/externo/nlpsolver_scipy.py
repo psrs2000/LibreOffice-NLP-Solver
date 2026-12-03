@@ -28,7 +28,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.2.0"
+VERSAO = "0.2.1"
 
 
 def log(*partes):
@@ -199,7 +199,9 @@ def resolver(mod, op, plan, np, scipy_opt):
         res = resolver_lp(P, plan, op, np, scipy_opt)
         if res["status"] == "nao_linear" and op.get("metodo", "auto") == "auto":
             # O modelo dizia ser linear, mas nao e: segue com o metodo nao linear.
-            aviso = res["mensagem"] + " Usei o metodo nao linear."
+            aviso = ("O modelo salvo esta marcado como linear, mas nao e (a celula %s nao se comporta "
+                     "como uma funcao linear; erro relativo %.2g). Usei o metodo nao linear."
+                     % (res["celula"], res["erro_linearidade"]))
             log(aviso)
             res = resolver_slsqp(P, plan, op, np, scipy_opt)
             res["aviso"] = aviso
@@ -241,9 +243,9 @@ def resolver_lp(P, plan, op, np, scipy_opt):
     tol_lin = float(op.get("tol_linear", 1e-6))
     if erro_lin > tol_lin:
         return {"status": "nao_linear", "x": None, "metodo": "LP",
-                "mensagem": "O modelo nao e linear: a celula %s ficou %.3g longe do que uma funcao "
-                            "linear preveria. Use o metodo nao linear." % (P.nomes_y[pior], erro_lin),
-                "erro_linearidade": erro_lin}
+                "mensagem": "O modelo nao e linear: a celula %s nao se comporta como uma funcao linear "
+                            "(erro relativo %.2g). Use o metodo nao linear." % (P.nomes_y[pior], erro_lin),
+                "erro_linearidade": erro_lin, "celula": P.nomes_y[pior]}
 
     nm = P.n + P.m
     Ai = P.Ri[:, :n] + P.Ri[:, n:nm] @ J
