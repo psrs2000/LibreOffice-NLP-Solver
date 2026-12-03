@@ -108,6 +108,8 @@ def main():
     ap.add_argument("--intervalo", type=float, default=1.0, help="segundos entre fotos")
     ap.add_argument("--servico", action="store_true",
                     help="usar o menu da extensao JA INSTALADA (service:...) em vez da macro copiada")
+    ap.add_argument("--ver", metavar="CELULA",
+                    help="selecionar esta celula antes (ex.: HE10, para deixar graficos visiveis)")
     ap.add_argument("--display", default=":97")
     ap.add_argument("--soffice")
     args = ap.parse_args()
@@ -153,6 +155,9 @@ def main():
         doc = desktop.loadComponentFromURL(uno.systemPathToFileUrl(copia), "_blank", 0, ())
         frame = doc.getCurrentController().getFrame()
         frame.getContainerWindow().setPosSize(0, 0, 1280, 800, 15)
+        if args.ver:
+            folha = doc.getCurrentController().getActiveSheet()
+            doc.getCurrentController().select(folha.getCellRangeByName(args.ver))
         time.sleep(2.0)
 
         if args.fotos:

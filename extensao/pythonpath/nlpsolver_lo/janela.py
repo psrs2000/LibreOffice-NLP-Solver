@@ -26,6 +26,16 @@ from com.sun.star.awt import XActionListener, XCallback
 from .sessao import STATUS, _milhar, _num, resumo
 
 NEGRITO = 150.0  # com.sun.star.awt.FontWeight.BOLD
+
+# A janela so pode gastar uma fracao pequena do tempo do solve atualizando a
+# tela: depois de cada atualizacao que levou d segundos, a proxima so vem
+# depois de max(INTERVALO_MIN, d / FRACAO_JANELA). Numa planilha leve isso da
+# ~10 atualizacoes por segundo; se a atualizacao ficar cara, ela fica rara.
+# (Graficos que dependem das variaveis eram o caso classico: o LibreOffice
+# os redesenhava a cada atualizacao, ~0,3-0,4 s cada. Agora o Avaliador
+# trava os graficos durante o solve.)
+INTERVALO_MIN = 0.1
+FRACAO_JANELA = 0.05
 LARGURA = 280
 ALTURA = 196
 
@@ -89,6 +99,8 @@ class JanelaSolve(object):
         self._f = None
         self._textos = {}
         self._metodo_eventos = None
+        self._proximo_eventos = 0.0
+        self._est = {"chamadas": 0, "t_total": 0.0, "t_max": 0.0}
         self._botoes = ()
         self._teste = _ler_teste()
         self._criar()
@@ -179,11 +191,16 @@ class JanelaSolve(object):
 
     def _trabalhar(self):
         self._t0 = time.perf_counter()
-        self._eventos()
+        self._eventos(forcar=True)
         try:
             self.solve.executar(self)
         except Exception:
             self.erro = traceback.format_exc()
+        try:
+            est = dict(self._est, metodo=self._metodo_eventos)
+            self.solve.r["janela"] = est
+        except Exception:
+            pass
         try:
             self._mostrar_resultado()
         except Exception:
@@ -195,7 +212,7 @@ class JanelaSolve(object):
     # -- interface sessao.Observador --------------------------------------------------
     def etapa(self, texto):
         self._texto("v_etapa", texto)
-        self._eventos()
+        self._eventos(forcar=True)
 
     def progresso(self, msg):
         if msg.get("iter") is not None:
@@ -227,11 +244,27 @@ class JanelaSolve(object):
             self._textos[nome] = texto
             self.dm.getByName(nome).Label = texto
 
-    def _eventos(self):
+    def _eventos(self, forcar=False):
         """Deixa a interface processar o que estiver pendente (desenhar, cliques).
 
         processEventsToIdle redesenha a janela; reschedule (o "DoEvents" do
-        Basic) so trata a fila e nao redesenha, por isso fica de reserva."""
+        Basic) so trata a fila e nao redesenha no Linux, por isso fica de
+        reserva. O tempo gasto aqui e medido e limitado (FRACAO_JANELA)."""
+        t = time.perf_counter()
+        if not forcar and t < self._proximo_eventos:
+            return
+        self._processar()
+        fim = time.perf_counter()
+        d = fim - t
+        est = self._est
+        est["chamadas"] += 1
+        est["t_total"] += d
+        est["t_max"] = max(est["t_max"], d)
+        if len(est.setdefault("primeiras_ms", [])) < 20:
+            est["primeiras_ms"].append(round(1000 * d, 1))
+        self._proximo_eventos = fim + max(INTERVALO_MIN, d / FRACAO_JANELA)
+
+    def _processar(self):
         tk = self.toolkit
         if self._metodo_eventos is None:
             self._metodo_eventos = ""
@@ -291,7 +324,7 @@ class JanelaSolve(object):
             self.dlg.getControl(padrao).setFocus()
         except Exception:
             pass
-        self._eventos()
+        self._eventos(forcar=True)
 
     def _teste_escolher(self):
         """So em testes automaticos: espera um pouco e clica no botao pedido."""
@@ -299,7 +332,7 @@ class JanelaSolve(object):
             return
         fim = time.perf_counter() + float(self._teste.get("esperar", 2))
         while time.perf_counter() < fim:
-            self._eventos()
+            self._eventos(forcar=True)
             time.sleep(0.05)
         escolha = self._teste["escolha"]
         if escolha not in self._botoes:

@@ -28,7 +28,8 @@ Solver do LibreOffice ou do Excel). A janela para definir o modelo
 * **Durante o solve**, a janela mostra a etapa, o objetivo inicial, a
   iteração, o objetivo atual, quantas vezes a planilha foi avaliada e o
   tempo. A planilha atrás dela fica congelada de propósito, porque assim o
-  solve é bem mais rápido.
+  solve é bem mais rápido. Os gráficos também ficam congelados e só são
+  redesenhados no fim (não precisa tirá-los da planilha).
 * **Parar** interrompe o solve no meio (até no meio de um gradiente) e fica
   com o último ponto que o método aceitou.
 * **No fim**, a planilha passa a mostrar o ponto encontrado e a janela
@@ -116,10 +117,21 @@ no meio de um problema inteiro grande no HiGHS), ele é encerrado.
 
 A janela é um diálogo modal, e o solve roda dentro dele, na thread
 principal do LibreOffice. Um `AsyncCallback` dispara o trabalho logo que o
-diálogo abre. Umas 10 vezes por segundo, o solve chama
+diálogo abre. Até 10 vezes por segundo, o solve chama
 `processEventsToIdle()`, que redesenha a janela e atende os cliques. O
-`reschedule()` (o "DoEvents" do Basic) não redesenha a janela, por isso
-fica só de reserva.
+`reschedule()` (o "DoEvents" do Basic) não redesenha a janela no Linux, por
+isso fica só de reserva.
+
+A janela pode gastar no máximo uns 5% do tempo do solve: se uma
+atualização levou `d` segundos, a próxima só vem depois de
+`max(0,1 s; d / 0,05)`. O relatório mostra quanto a janela custou (linha
+"Janela:").
+
+Durante o solve, o modelo de cada gráfico da planilha fica travado
+(`lockControllers`). Sem isso, cada atualização da janela redesenhava os
+gráficos que dependem das variáveis. Na carteira, com dois gráficos de
+10 mil pontos, isso custava 0,3 a 0,4 s por atualização e deixava o solve
+várias vezes mais lento.
 
 ## Testes
 
@@ -139,7 +151,9 @@ fica só de reserva.
   LibreOffice visível numa tela virtual (Xvfb), dispara o menu, tira fotos
   da tela e clica nos botões, de verdade com o mouse (`--clique
   SEGUNDOS:X,Y`, precisa do `xdotool`) ou por atalhos internos
-  (`--parar-apos`, `--escolha`). No fim confere o objetivo na planilha.
+  (`--parar-apos`, `--escolha`). Com `--ver CELULA`, seleciona a célula
+  antes (para deixar gráficos à vista). No fim confere o objetivo na
+  planilha.
 
 ### Resultados nos casos de referência
 
@@ -150,6 +164,8 @@ fica só de reserva.
 | Carteira | Windows 11, pelo menu | SLSQP com `asinh` | 59 | 11.712 | **60 s** (56 s de planilha) | **8191,46**, restrições OK, 38 ativos |
 | Carteira | Linux, linha de comando | SLSQP com `asinh` | 61 | 11.912 | 75 s | **8191,46** |
 | Carteira | Linux, **com a janela** (tela virtual) | SLSQP com `asinh` | 61 | 11.912 | **59 s** | **8191,46**, mantida |
+| Carteira | Windows 11, com a janela, **sem os gráficos** (0.3.0) | SLSQP com `asinh` | 69 | 13.891 | 102 s | **8191,46**, mantida |
+| Carteira | Linux, com a janela e os **gráficos à vista** (0.3.1) | SLSQP com `asinh` | 61 | 11.912 | **53 s** | **8191,46**, mantida; janela: 487 atualizações, 0,14 s no total |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`
@@ -161,9 +177,16 @@ Na carteira, 95% do tempo é recálculo da planilha (4,8 ms por avaliação no
 Windows). Cada iteração do SLSQP precisa de um gradiente, que custa 196
 avaliações (uma por variável).
 
-Atualizar a janela 10 vezes por segundo não custou nada. No Linux, o solve
-com a janela foi até mais rápido do que pela linha de comando, porque roda
-na thread principal do LibreOffice, como no menu.
+Com os gráficos travados, atualizar a janela quase não custa nada (no
+Linux, 3 ms a mais lenta). No Linux, o solve com a janela foi até mais
+rápido do que pela linha de comando, porque roda na thread principal do
+LibreOffice, como no menu.
+
+Na versão 0.3.0 os gráficos não eram travados. No Windows, com os gráficos
+da carteira na planilha, o solve fez só 695 avaliações em 5 minutos
+(0,43 s cada) e os números da janela quase não mudavam. Sem os gráficos levou 102 s. O
+mesmo efeito apareceu no Linux com os gráficos à vista (`testar_janela.py
+--ver HE10`): 0,3 s por atualização. Com a trava, 53 s.
 
 Testes da janela no Linux, com cliques de verdade: Parar aos 10 s
 interrompeu na hora (iteração 9, objetivo 217,6) e "Restaurar" devolveu o

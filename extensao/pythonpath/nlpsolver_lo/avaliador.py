@@ -22,12 +22,43 @@ class Interrompido(Exception):
     """O usuario pediu para parar."""
 
 
+def travar_graficos(doc):
+    """Trava (lockControllers) o modelo de cada grafico da planilha, para o
+    LibreOffice nao redesenha-los a cada mudanca durante o solve. Devolve a
+    lista do que foi travado."""
+    travados = []
+    try:
+        folhas = doc.Sheets
+        for i in range(folhas.getCount()):
+            graficos = folhas.getByIndex(i).getCharts()
+            for nome in graficos.getElementNames():
+                try:
+                    modelo = graficos.getByName(nome).getEmbeddedObject()
+                    if modelo is not None:
+                        modelo.lockControllers()
+                        travados.append(modelo)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+    return travados
+
+
+def destravar_graficos(travados):
+    for modelo in travados:
+        try:
+            modelo.unlockControllers()
+        except Exception:
+            pass
+
+
 class Avaliador(object):
     def __init__(self, doc, modelo):
         self.doc = doc
         self.m = modelo
         self.n_aval = 0
         self.t_planilha = 0.0
+        self.t_pulso = 0.0  # tempo da janela durante gradientes (fora de t_planilha)
         self._x = None
         self._ativo = False
         # Chamado durante gradientes longos para manter a janela viva; se
@@ -43,6 +74,7 @@ class Avaliador(object):
         doc.enableAutomaticCalculation(True)
         doc.lockControllers()
         doc.addActionLock()
+        self._graficos = travar_graficos(doc)
         self._ativo = True
         self._x = list(self.m.variaveis.ler())
         self._x = [0.0 if math.isnan(v) else v for v in self._x]
@@ -62,6 +94,8 @@ class Avaliador(object):
                 doc.enableAutomaticCalculation(self._auto_original)
             except Exception:
                 pass
+            destravar_graficos(getattr(self, "_graficos", []))
+            self._graficos = []
             try:
                 doc.removeActionLock()
                 doc.unlockControllers()
@@ -129,10 +163,16 @@ class Avaliador(object):
         dy = []
         variaveis = self.m.variaveis
         pulso = self.pulso
+        t_pulso = 0.0
         for j, hj in enumerate(h):
-            if pulso is not None and pulso():
-                self.t_planilha += time.perf_counter() - t
-                raise Interrompido()
+            if pulso is not None:
+                tp = time.perf_counter()
+                parar = pulso()
+                t_pulso += time.perf_counter() - tp
+                if parar:
+                    self.t_pulso += t_pulso
+                    self.t_planilha += time.perf_counter() - t - t_pulso
+                    raise Interrompido()
             if not hj:
                 dy.append([0.0] * len(y0))
                 continue
@@ -142,5 +182,6 @@ class Avaliador(object):
             cel.setValue(x[j])
             dy.append([(a - b) / hj for a, b in zip(yj, y0)])
             self.n_aval += 1
-        self.t_planilha += time.perf_counter() - t
+        self.t_pulso += t_pulso
+        self.t_planilha += time.perf_counter() - t - t_pulso
         return y0, dy

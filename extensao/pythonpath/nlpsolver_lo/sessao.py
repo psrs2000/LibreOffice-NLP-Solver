@@ -485,6 +485,11 @@ def relatorio(r, nome_doc=""):
             L.append("Tempo %s: %.2f s" % (texto, r[chave]))
     if "pedidos" in r:
         L.append("Pedidos pelo canal: %s" % r["pedidos"])
+    if r.get("janela"):
+        j = r["janela"]
+        L.append("Janela: %d atualizações, %.2f s no total, a mais lenta %.0f ms (%s)"
+                 % (j.get("chamadas", 0), j.get("t_total", 0.0), 1000 * j.get("t_max", 0.0),
+                    j.get("metodo") or "nenhum método"))
     L.append("Opções: %s" % json.dumps(r.get("opcoes", {}), ensure_ascii=False))
     if r.get("modelo"):
         L.append("")

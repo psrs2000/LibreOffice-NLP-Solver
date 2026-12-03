@@ -8,4 +8,4 @@ So biblioteca padrao (o Python que vem com o LibreOffice nao tem NumPy/SciPy):
   sessao     junta tudo: um solve completo e o relatorio
 """
 
-VERSAO = "0.3.0"
+VERSAO = "0.3.1"
