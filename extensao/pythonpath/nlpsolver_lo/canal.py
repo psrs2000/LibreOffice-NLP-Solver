@@ -132,19 +132,30 @@ class Canal(object):
             self.proc.stdin.write(dados)
             self.proc.stdin.flush()
         except Exception as e:
-            raise ErroCanal("nao consegui falar com o Python externo (%s). %s" % (e, self.fim_do_log()))
+            raise ErroCanal("não consegui falar com o Python externo (%s). %s" % (e, self.fim_do_log()))
 
     def receber(self, timeout=None):
         try:
             linha = self.fila.get(timeout=timeout)
         except queue.Empty:
-            raise ErroCanal("o Python externo nao respondeu em %.0f s" % timeout)
+            raise ErroCanal("o Python externo não respondeu em %.0f s" % timeout)
+        return self._decodificar(linha)
+
+    def tentar_receber(self, timeout):
+        """Como receber, mas devolve None se nada chegar em 'timeout' segundos."""
+        try:
+            linha = self.fila.get(timeout=timeout)
+        except queue.Empty:
+            return None
+        return self._decodificar(linha)
+
+    def _decodificar(self, linha):
         if linha is None:
             raise ErroCanal("o Python externo terminou inesperadamente. %s" % self.fim_do_log())
         try:
             return json.loads(linha.decode("utf-8"))
         except ValueError:
-            raise ErroCanal("resposta invalida do Python externo: %r" % linha[:200])
+            raise ErroCanal("resposta inválida do Python externo: %r" % linha[:200])
 
     def fim_do_log(self, quanto=1500):
         try:
@@ -187,8 +198,29 @@ _canal_vivo = None
 _comando_ok = None
 
 
-def obter_canal(timeout_partida=120.0):
-    """Devolve um canal pronto (reaproveita o processo vivo, se houver)."""
+def canal_aberto():
+    """Ha um processo externo vivo, pronto para reaproveitar?"""
+    return _canal_vivo is not None and _canal_vivo.vivo()
+
+
+def _esperar_ola(canal, timeout, pulso):
+    if pulso is None:
+        return canal.receber(timeout=timeout)
+    fim = time.perf_counter() + timeout
+    while True:
+        msg = canal.tentar_receber(0.1)
+        if msg is not None:
+            return msg
+        pulso()
+        if time.perf_counter() > fim:
+            raise ErroCanal("o Python externo não respondeu em %.0f s" % timeout)
+
+
+def obter_canal(timeout_partida=120.0, pulso=None):
+    """Devolve um canal pronto (reaproveita o processo vivo, se houver).
+
+    pulso, se dado, e chamado enquanto espera o Python abrir (para a janela
+    continuar respondendo)."""
     global _canal_vivo, _comando_ok
     if _canal_vivo is not None and _canal_vivo.vivo():
         return _canal_vivo
@@ -202,7 +234,7 @@ def obter_canal(timeout_partida=120.0):
         canal = None
         try:
             canal = Canal(cmd)
-            ola = canal.receber(timeout=timeout_partida)
+            ola = _esperar_ola(canal, timeout_partida, pulso)
         except Exception as e:
             tentativas.append("%s: %s" % (" ".join(cmd), e))
             if canal is not None:
@@ -216,7 +248,7 @@ def obter_canal(timeout_partida=120.0):
         canal.fechar()
     raise ErroCanal("Nenhum Python com SciPy foi encontrado.\n\nTentativas:\n  %s\n\n"
                     "Instale o Python (python.org) e rode 'py -m pip install scipy', ou defina a "
-                    "variavel de ambiente NLPSOLVER_PYTHON com o caminho do python.exe."
+                    "variável de ambiente NLPSOLVER_PYTHON com o caminho do python.exe."
                     % ("\n  ".join(tentativas) or "(nenhum Python encontrado)"))
 
 

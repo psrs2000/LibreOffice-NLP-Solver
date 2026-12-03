@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Solver NLP para LibreOffice - componente da extensao (Fase 2: sem janela).
+Solver NLP para LibreOffice - componente da extensao.
 
 Menu "Solver NLP" no Calc:
   * Resolver o modelo salvo   le o modelo do Solver gravado na planilha,
-                              resolve com o Python externo (SciPy) e mostra
-                              o resultado;
+                              resolve com o Python externo (SciPy) numa
+                              janela com progresso e botao Parar, e no fim
+                              pergunta se mantem a solucao;
   * Mostrar o modelo salvo    so mostra como o modelo foi entendido.
 
 O codigo de verdade esta em pythonpath/nlpsolver_lo (o LibreOffice poe a
@@ -76,59 +77,30 @@ def _abrir_texto(ctx, caminho):
         pass
 
 
-class _Barra(object):
-    """Barra de status do documento (se houver), para mostrar o progresso."""
-
-    def __init__(self, doc):
-        self.ind = None
-        try:
-            self.ind = doc.getCurrentController().getStatusIndicator()
-            self.ind.start(TITULO + ": preparando", 100)
-        except Exception:
-            self.ind = None
-
-    def __call__(self, msg):
-        if self.ind is not None:
-            texto = msg.get("texto") or ""
-            if msg.get("f") is not None:
-                texto = "iteracao %s, objetivo %.8g  %s" % (msg.get("iter"), msg["f"], texto)
-            try:
-                self.ind.setText(TITULO + ": " + texto)
-                self.ind.setValue(int(msg.get("iter") or 0) % 100)
-            except Exception:
-                pass
-        return False  # nunca pede para parar (a janela com o botao Parar vem na Fase 3)
-
-    def fim(self):
-        if self.ind is not None:
-            try:
-                self.ind.end()
-            except Exception:
-                pass
-
-
 def resolver_interativo(ctx, doc):
+    """Menu "Resolver o modelo salvo": janela com progresso, Parar e a
+    escolha final entre manter a solucao e restaurar os valores originais."""
     from nlpsolver_lo import sessao
+    from nlpsolver_lo.janela import JanelaSolve
     if not _e_planilha(doc):
         _mensagem(ctx, doc, TITULO, "Abra uma planilha do Calc com um modelo do Solver salvo.", "warningbox")
         return
-    barra = _Barra(doc)
+    nome = _nome_doc(doc)
+    solve = sessao.Solve(doc, {"manter": "perguntar"})
+    janela = JanelaSolve(ctx, doc, os.path.basename(nome))
+    escolha = janela.executar(solve)
+    r = solve.r
+    if r.get("mantida"):
+        # So "Manter a solucao" fica com o ponto; qualquer outro fim restaura.
+        solve.decidir(escolha == "manter")
+    if janela.erro:
+        r.setdefault("traceback", janela.erro)
     try:
-        r = sessao.resolver_documento(doc, {}, progresso=barra)
-    finally:
-        barra.fim()
-    texto = sessao.resumo(r)
-    try:
-        caminho = sessao.gravar(r, _nome_doc(doc))
+        caminho = sessao.gravar(r, nome)
     except Exception:
         caminho = None
-    tipo = "infobox" if r.get("status") == "otimo" and r.get("mantida") else "warningbox"
-    if caminho:
-        texto += "\n\nRelatorio completo: %s\n\nAbrir o relatorio completo agora?" % caminho
-        if _mensagem(ctx, doc, TITULO + ": resultado", texto, "querybox") == 1:
-            _abrir_texto(ctx, caminho)
-    else:
-        _mensagem(ctx, doc, TITULO + ": resultado", texto, tipo)
+    if caminho and janela.abrir_relatorio:
+        _abrir_texto(ctx, caminho)
 
 
 def mostrar_modelo(ctx, doc):

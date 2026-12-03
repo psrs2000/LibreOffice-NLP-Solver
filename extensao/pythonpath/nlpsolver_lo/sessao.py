@@ -7,8 +7,13 @@ Um solve completo, do lado do LibreOffice.
   3. bloqueia a tela e entrega o problema ao programa externo;
   4. atende os pedidos dele (avaliar, gradiente, progresso) ate o "fim";
   5. confere a solucao NA PLANILHA (restricoes e limites) e decide se a
-     mantem ou se restaura os valores originais;
+     mantem, se restaura os valores originais ou se deixa a decisao para o
+     usuario (a janela pergunta);
   6. monta o relatorio (texto em portugues e um dicionario com os numeros).
+
+Quem acompanha o solve (a janela) implementa a interface Observador: recebe
+a etapa, o progresso e "pulsos" frequentes, e diz se o usuario pediu para
+parar.
 """
 
 import json
@@ -18,49 +23,105 @@ import time
 import traceback
 
 from . import VERSAO
-from .avaliador import Avaliador
-from .canal import ErroCanal, descartar_canal, obter_canal, pasta_logs
+from .avaliador import Avaliador, Interrompido
+from .canal import ErroCanal, canal_aberto, descartar_canal, obter_canal, pasta_logs
 from .modelo import ErroModelo, ler_modelo
 
 STATUS = {
-    "otimo": "o solver convergiu para uma solucao otima",
-    "parou": "o solver parou sem confirmar que a solucao e otima",
-    "limite_iteracoes": "o solver atingiu o limite de iteracoes",
-    "interrompido": "o solve foi interrompido",
-    "inviavel": "o problema nao tem solucao viavel",
-    "ilimitado": "o objetivo pode melhorar sem limite (problema ilimitado)",
-    "nao_linear": "o modelo nao e linear",
-    "falhou": "o solver falhou",
-    "erro": "erro",
+    "otimo": "O solver convergiu para uma solução ótima.",
+    "parou": "O solver parou sem confirmar que a solução é ótima.",
+    "limite_iteracoes": "O solver atingiu o limite de iterações.",
+    "interrompido": "O solve foi interrompido.",
+    "inviavel": "O problema não tem solução viável.",
+    "ilimitado": "O objetivo pode melhorar sem limite (problema ilimitado).",
+    "nao_linear": "O modelo não é linear.",
+    "falhou": "O solver falhou.",
+    "erro": "Erro durante o solve.",
+    "erro_modelo": "Não foi possível ler o modelo salvo.",
+    "sem_python": "Não foi possível abrir o Python externo com SciPy.",
 }
+
+INTERVALO_PULSO = 0.1   # segundos entre atualizacoes da janela
+ESPERA_PARADA = 15.0    # segundos de silencio do externo, depois do Parar, ate encerra-lo
+
+
+class Observador(object):
+    """Quem acompanha o solve. Esta versao nao faz nada (uso sem janela)."""
+
+    def etapa(self, texto):
+        pass
+
+    def progresso(self, msg):
+        pass
+
+    def pulso(self, n_aval):
+        pass
+
+    def deve_parar(self):
+        return False
 
 
 # ---------------------------------------------------------------------------
 # Atendimento dos pedidos do programa externo
 # ---------------------------------------------------------------------------
 
-def servir(canal, avaliador, progresso=None, timeout=3600.0):
-    """Responde aval/grad/progresso ate chegar o 'fim'; devolve a mensagem 'fim'."""
+def servir(canal, avaliador, progresso=None, timeout=3600.0, pulso=None, deve_parar=None,
+           espera_parada=ESPERA_PARADA):
+    """Responde aval/grad/progresso ate chegar o 'fim'; devolve a mensagem 'fim'.
+
+    pulso(): chamado enquanto espera (a cada ~0,1 s) e a cada pedido.
+    deve_parar(): se True, o proximo pedido e respondido com "parar" (uma vez
+    so: depois disso o externo ainda pode avaliar o ponto final normalmente).
+    Se o externo ficar mudo por espera_parada segundos depois do pedido de
+    parada, ele e encerrado (Interrompido)."""
+    parada_enviada = False
+    t_parada = None
+    t_ultimo = time.perf_counter()
     while True:
-        msg = canal.receber(timeout=timeout)
+        if pulso is None:
+            msg = canal.receber(timeout=timeout)
+        else:
+            msg = canal.tentar_receber(INTERVALO_PULSO)
+            agora = time.perf_counter()
+            if msg is None:
+                pulso()
+                if not parada_enviada and deve_parar is not None and deve_parar():
+                    if t_parada is None:
+                        t_parada = agora
+                    elif agora - t_parada > espera_parada:
+                        raise Interrompido("O Python externo não atendeu o pedido de parada e foi encerrado.")
+                if agora - t_ultimo > timeout:
+                    raise ErroCanal("o Python externo não respondeu em %.0f s" % timeout)
+                continue
+            t_ultimo, t_parada = agora, None
         cmd = msg.get("cmd")
         if cmd == "fim":
             canal.enviar({"ok": True})
             return msg
-        try:
-            if cmd == "aval":
-                resp = {"ok": True, "y": avaliador.aval(msg["x"])}
-            elif cmd == "grad":
-                y, dy = avaliador.grad(msg["x"], msg["h"])
-                resp = {"ok": True, "y": y, "dy": dy}
-            elif cmd == "progresso":
-                parar = bool(progresso(msg)) if progresso is not None else False
-                resp = {"ok": True, "parar": parar}
-            else:
-                resp = {"ok": False, "erro": "comando desconhecido: %r" % cmd}
-        except Exception as e:
-            resp = {"ok": False, "erro": "%s: %s" % (type(e).__name__, e)}
+        if not parada_enviada and deve_parar is not None and deve_parar():
+            parada_enviada = True
+            resp = {"ok": False, "parar": True, "erro": "interrompido pelo usuário"}
+        else:
+            try:
+                if cmd == "aval":
+                    resp = {"ok": True, "y": avaliador.aval(msg["x"])}
+                elif cmd == "grad":
+                    y, dy = avaliador.grad(msg["x"], msg["h"])
+                    resp = {"ok": True, "y": y, "dy": dy}
+                elif cmd == "progresso":
+                    parar = bool(progresso(msg)) if progresso is not None else False
+                    parada_enviada = parada_enviada or parar
+                    resp = {"ok": True, "parar": parar}
+                else:
+                    resp = {"ok": False, "erro": "comando desconhecido: %r" % cmd}
+            except Interrompido:
+                parada_enviada = True
+                resp = {"ok": False, "parar": True, "erro": "interrompido pelo usuário"}
+            except Exception as e:
+                resp = {"ok": False, "erro": "%s: %s" % (type(e).__name__, e)}
         canal.enviar(resp)
+        if pulso is not None:
+            pulso()
 
 
 # ---------------------------------------------------------------------------
@@ -93,7 +154,7 @@ def conferir(m, x, y, tol=1e-6):
         a = _valor(linha["a"], x, y)
         b = _valor(linha["b"], x, y)
         if not (math.isfinite(a) and math.isfinite(b)):
-            anotar(math.inf, linha["origem"] + " (celula com erro ou sem numero)")
+            anotar(math.inf, linha["origem"] + " (célula com erro ou sem número)")
             continue
         rel = linha["rel"]
         if rel == "<=":
@@ -145,150 +206,272 @@ def _melhor(m, f_novo, f_velho):
 # Solve completo
 # ---------------------------------------------------------------------------
 
-def resolver_documento(doc, opcoes=None, progresso=None):
-    """Resolve o modelo salvo em 'doc'. Devolve um dicionario com o resultado.
+class _VetoFechar(object):
+    """Impede que a planilha seja fechada no meio do solve."""
+
+    def __init__(self, doc):
+        self.doc = doc
+        self.ouvinte = None
+        try:
+            import unohelper
+            from com.sun.star.util import XCloseListener, CloseVetoException
+
+            class Ouvinte(unohelper.Base, XCloseListener):
+                def queryClosing(self, evento, dono):
+                    raise CloseVetoException("O Solver NLP está resolvendo esta planilha.", self)
+
+                def notifyClosing(self, evento):
+                    pass
+
+                def disposing(self, evento):
+                    pass
+
+            self.ouvinte = Ouvinte()
+            doc.addCloseListener(self.ouvinte)
+        except Exception:
+            self.ouvinte = None
+
+    def remover(self):
+        if self.ouvinte is not None:
+            try:
+                self.doc.removeCloseListener(self.ouvinte)
+            except Exception:
+                pass
+            self.ouvinte = None
+
+
+class Solve(object):
+    """Um solve do modelo salvo em 'doc'.
 
     opcoes (todas opcionais), repassadas ao programa externo:
       metodo           "auto" (padrao), "lp" ou "slsqp"
       escala_objetivo  "auto" (padrao), "asinh" ou "nenhuma"
       passo            passo relativo da diferenca finita (padrao 1e-6)
       max_iter, ftol, tempo_max, tol_restricoes
-    e usadas aqui:
+    e usada aqui:
       manter           "auto" (padrao): mantem a solucao se ela cumpre as
                        restricoes e nao piora o objetivo; "nunca": sempre
-                       restaura; "sempre": escreve o ponto final de qualquer jeito
+                       restaura; "sempre": escreve o ponto final de qualquer
+                       jeito; "perguntar": escreve o ponto final (para o
+                       usuario ver) e espera decidir(manter)
     """
-    opcoes = dict(opcoes or {})
-    manter = opcoes.pop("manter", "auto")
-    tol = float(opcoes.get("tol_restricoes", 1e-6))
-    r = {"versao": VERSAO, "status": "erro", "mantida": False, "opcoes": dict(opcoes, manter=manter)}
-    t0 = time.perf_counter()
 
-    try:
-        m = ler_modelo(doc)
-    except ErroModelo as e:
-        r["mensagem"] = str(e)
-        r["status"] = "erro_modelo"
-        return r
-    r["modelo"] = m.descrever()
-    r["n"], r["m"] = m.n, m.m
+    def __init__(self, doc, opcoes=None):
+        self.doc = doc
+        self.opcoes = dict(opcoes or {})
+        self.manter = self.opcoes.pop("manter", "auto")
+        self.tol = float(self.opcoes.get("tol_restricoes", 1e-6))
+        self.r = {"versao": VERSAO, "status": "erro", "mantida": False,
+                  "opcoes": dict(self.opcoes, manter=self.manter)}
+        self.m = None
+        self.av = None
+        self.obs = Observador()
+        self._t_pulso = 0.0
 
-    try:
-        canal = obter_canal()
-    except ErroCanal as e:
-        r["mensagem"] = str(e)
-        r["status"] = "sem_python"
-        return r
-    r["python"] = dict(canal.info or {})
-    r["t_partida"] = time.perf_counter() - t0
+    # Chamado com frequencia; devolve True se o usuario pediu para parar.
+    def _pulsar(self):
+        agora = time.perf_counter()
+        if agora - self._t_pulso >= INTERVALO_PULSO:
+            self._t_pulso = agora
+            self.obs.pulso(self.av.n_aval if self.av is not None else 0)
+        return self.obs.deve_parar()
 
-    av = Avaliador(doc, m)
-    av.iniciar()
-    x_final = None
-    try:
-        y0 = av.aval(m.x0)
-        r["objetivo_inicial"] = _objetivo(m, y0)
-        v0, onde0, ok0 = conferir(m, m.x0, y0, tol)
-        r["viavel_inicial"], r["violacao_inicial"] = ok0, v0
-        t1 = time.perf_counter()
-        canal.enviar({"cmd": "resolver", "modelo": m.para_solver(), "opcoes": opcoes})
-        fim = servir(canal, av, progresso)
-        r["t_solver"] = time.perf_counter() - t1
-        for k in ("status", "mensagem", "metodo", "iteracoes", "tentativas", "aviso",
-                  "erro_linearidade", "pedidos", "t_externo"):
-            if k in fim:
-                r[k] = fim[k]
-        x = fim.get("x")
-        if x is not None:
-            y = av.aval(x)
-            v, onde, ok = conferir(m, x, y, tol)
-            f = _objetivo(m, y)
-            r.update({"x": list(x), "objetivo": f, "viavel": ok, "violacao": v, "pior_restricao": onde})
-            if manter == "sempre":
-                x_final = x
-            elif manter == "auto" and ok and (not ok0 or _melhor(m, f, r["objetivo_inicial"])):
-                x_final = x
-        r["mantida"] = x_final is not None
-    except Exception as e:
-        # Erro no meio do protocolo: o processo externo pode estar num estado
-        # qualquer, entao e descartado (o proximo solve abre outro).
-        descartar_canal()
-        r["status"] = "erro"
-        r["mensagem"] = "%s: %s" % (type(e).__name__, e)
-        r["traceback"] = traceback.format_exc()
-        x_final = None
-        r["mantida"] = False
-    finally:
-        av.finalizar(x_final)
-        r["avaliacoes"] = av.n_aval
-        r["t_planilha"] = av.t_planilha
-        r["t_total"] = time.perf_counter() - t0
-    if r["mantida"]:
-        # Le de novo, ja com a tela liberada, para o relatorio.
+    def executar(self, obs=None):
+        if obs is not None:
+            self.obs = obs
+        obs = self.obs
+        r = self.r
+        t0 = time.perf_counter()
+
+        obs.etapa("lendo o modelo")
         try:
-            r["objetivo"] = m.objetivo.ler()[0] if m.objetivo is not None else None
-        except Exception:
-            pass
-    r["nomes_x"] = m.nomes_x
-    return r
+            m = ler_modelo(self.doc)
+        except ErroModelo as e:
+            r["mensagem"] = str(e)
+            r["status"] = "erro_modelo"
+            return r
+        self.m = m
+        r["modelo"] = m.descrever()
+        r["n"], r["m"] = m.n, m.m
+        r["nomes_x"] = m.nomes_x
+
+        obs.etapa("preparando o Python externo" if canal_aberto() else "abrindo o Python externo")
+        try:
+            canal = obter_canal(pulso=self._pulsar)
+        except ErroCanal as e:
+            r["mensagem"] = str(e)
+            r["status"] = "sem_python"
+            return r
+        r["python"] = dict(canal.info or {})
+        r["t_partida"] = time.perf_counter() - t0
+        if obs.deve_parar():
+            r["status"] = "interrompido"
+            r["mensagem"] = "interrompido pelo usuário antes de começar"
+            return r
+
+        veto = _VetoFechar(self.doc)
+        av = Avaliador(self.doc, m)
+        av.pulso = self._pulsar
+        self.av = av
+        av.iniciar()
+        x_final = None
+        try:
+            y0 = av.aval(m.x0)
+            r["objetivo_inicial"] = _objetivo(m, y0)
+            v0, onde0, ok0 = conferir(m, m.x0, y0, self.tol)
+            r["viavel_inicial"], r["violacao_inicial"] = ok0, v0
+            obs.etapa("resolvendo")
+            t1 = time.perf_counter()
+            canal.enviar({"cmd": "resolver", "modelo": m.para_solver(), "opcoes": self.opcoes})
+            fim = servir(canal, av, obs.progresso, pulso=self._pulsar, deve_parar=obs.deve_parar)
+            r["t_solver"] = time.perf_counter() - t1
+            for k in ("status", "mensagem", "metodo", "iteracoes", "tentativas", "aviso",
+                      "erro_linearidade", "pedidos", "t_externo"):
+                if k in fim:
+                    r[k] = fim[k]
+            x = fim.get("x")
+            if x is not None:
+                obs.etapa("conferindo a solução na planilha")
+                y = av.aval(x)
+                v, onde, ok = conferir(m, x, y, self.tol)
+                f = _objetivo(m, y)
+                melhor = (not ok0) or _melhor(m, f, r["objetivo_inicial"])
+                r.update({"x": list(x), "objetivo": f, "viavel": ok, "violacao": v,
+                          "pior_restricao": onde, "melhorou": melhor,
+                          "recomendado": "manter" if (ok and melhor) else "restaurar"})
+                if self.manter in ("sempre", "perguntar"):
+                    x_final = x
+                elif self.manter == "auto" and r["recomendado"] == "manter":
+                    x_final = x
+        except Interrompido as e:
+            # Pedido de parada que o externo nao atendeu: ele foi encerrado.
+            descartar_canal()
+            r["status"] = "interrompido"
+            r["mensagem"] = str(e) or "interrompido pelo usuário"
+            x_final = None
+        except Exception as e:
+            # Erro no meio do protocolo: o processo externo pode estar num estado
+            # qualquer, entao e descartado (o proximo solve abre outro).
+            descartar_canal()
+            r["status"] = "erro"
+            r["mensagem"] = "%s: %s" % (type(e).__name__, e)
+            r["traceback"] = traceback.format_exc()
+            x_final = None
+        finally:
+            try:
+                av.finalizar(x_final)
+            finally:
+                veto.remover()
+            r["avaliacoes"] = av.n_aval
+            r["t_planilha"] = av.t_planilha
+            r["t_total"] = time.perf_counter() - t0
+        r["mantida"] = x_final is not None
+        if r["mantida"]:
+            # Le de novo, ja com a tela liberada, para o relatorio.
+            try:
+                r["objetivo"] = m.objetivo.ler()[0] if m.objetivo is not None else None
+            except Exception:
+                pass
+        return r
+
+    def decidir(self, manter):
+        """Depois de manter="perguntar": fica com a solucao mostrada ou volta
+        aos valores originais."""
+        self.r["decisao"] = "manter" if manter else "restaurar"
+        if not manter and self.r.get("mantida") and self.av is not None:
+            self.av.restaurar_depois()
+            self.r["mantida"] = False
+
+
+def resolver_documento(doc, opcoes=None, progresso=None):
+    """Resolve o modelo salvo em 'doc' sem janela. Devolve o dicionario do resultado."""
+    s = Solve(doc, opcoes)
+    obs = None
+    if progresso is not None:
+        obs = Observador()
+        obs.progresso = progresso
+    return s.executar(obs)
 
 
 # ---------------------------------------------------------------------------
 # Relatorio
 # ---------------------------------------------------------------------------
 
-def _fmt(v):
+def _num(v):
+    """Numero para o usuario, com virgula decimal."""
     if v is None:
         return "-"
     if isinstance(v, float):
-        return "%.10g" % v
+        return ("%.10g" % v).replace(".", ",")
     return str(v)
 
 
+def _milhar(n):
+    return "{:,}".format(int(n)).replace(",", ".")
+
+
+def _tempo(s):
+    if s < 60:
+        return ("%.1f s" % s).replace(".", ",")
+    return "%d min %02d s" % (int(s) // 60, int(s) % 60)
+
+
+def _nao_resolveu(r):
+    st = r.get("status")
+    return st in ("erro_modelo", "sem_python") or (st in ("erro", "interrompido") and "objetivo" not in r)
+
+
 def resumo(r):
-    """Texto curto para a caixa de mensagem."""
+    """Texto curto para a caixa de mensagem e para a janela."""
     L = []
     st = r.get("status")
-    if st in ("erro_modelo", "sem_python") or (st == "erro" and "objetivo" not in r):
-        L.append("O solve nao foi concluido.")
+    if _nao_resolveu(r):
+        L.append(STATUS.get(st, st))
         L.append("")
         L.append(r.get("mensagem", ""))
         L.append("")
-        L.append("Os valores da planilha nao foram alterados.")
+        L.append("Os valores da planilha não foram alterados.")
         return "\n".join(L)
-    L.append("Resultado: %s." % STATUS.get(st, st))
-    if r.get("mensagem") and st not in ("otimo",):
+    L.append(STATUS.get(st, st))
+    if r.get("mensagem") and st not in ("otimo",) and r["mensagem"] != "interrompido pelo usuário":
         L.append("Mensagem: %s" % r["mensagem"])
     if r.get("aviso"):
         L.append("Aviso: %s" % r["aviso"])
     L.append("")
-    L.append("Objetivo inicial: %s" % _fmt(r.get("objetivo_inicial")))
+    L.append("Objetivo inicial: %s" % _num(r.get("objetivo_inicial")))
     if "objetivo" in r:
-        L.append("Objetivo final:   %s" % _fmt(r.get("objetivo")))
+        L.append("Objetivo final:   %s" % _num(r.get("objetivo")))
     if "viavel" in r:
         if r["viavel"]:
-            L.append("Restricoes: todas cumpridas (maior violacao %.2g)." % r.get("violacao", 0.0))
+            L.append("Restrições: todas cumpridas.")
         else:
-            L.append("Restricoes: NAO cumpridas. Pior: %s (violacao %.3g)."
-                     % (r.get("pior_restricao"), r.get("violacao", float("nan"))))
+            L.append("Restrições: NÃO cumpridas. Pior: %s (violação %s)."
+                     % (r.get("pior_restricao"), ("%.3g" % r.get("violacao", float("nan"))).replace(".", ",")))
     L.append("")
-    if r.get("mantida"):
-        L.append("A solucao foi escrita na planilha.")
+    if r.get("decisao") is None and r.get("x") is not None and r.get("mantida") and \
+            r.get("opcoes", {}).get("manter") == "perguntar":
+        L.append("A planilha está mostrando o ponto encontrado.")
+    elif r.get("mantida"):
+        L.append("A solução foi escrita na planilha.")
     else:
         L.append("Os valores originais foram restaurados.")
     L.append("")
-    L.append("Metodo: %s; iteracoes: %s; avaliacoes da planilha: %s"
-             % (r.get("metodo", "-"), _fmt(r.get("iteracoes")), _fmt(r.get("avaliacoes"))))
-    L.append("Tempo: %.1f s (planilha %.1f s)" % (r.get("t_total", 0.0), r.get("t_planilha", 0.0)))
+    L.append("Método: %s" % r.get("metodo", "-"))
+    L.append("%s iterações, %s avaliações da planilha, %s (planilha: %s)"
+             % (_num(r.get("iteracoes")), _milhar(r.get("avaliacoes") or 0),
+                _tempo(r.get("t_total", 0.0)), _tempo(r.get("t_planilha", 0.0))))
     return "\n".join(L)
 
 
 def relatorio(r, nome_doc=""):
     """Texto completo, para o arquivo de log."""
-    L = ["Solver NLP para LibreOffice %s - relatorio do solve" % r.get("versao", ""),
+    L = ["Solver NLP para LibreOffice %s - relatório do solve" % r.get("versao", ""),
          "Data: %s" % time.strftime("%Y-%m-%d %H:%M:%S"),
          "Planilha: %s" % nome_doc, ""]
     L.append(resumo(r))
+    if r.get("decisao"):
+        L.append("Escolha do usuário: %s" % ("manter a solução" if r["decisao"] == "manter"
+                                              else "restaurar os valores originais"))
     L.append("")
     if r.get("tentativas"):
         L.append("Tentativas: %s" % r["tentativas"])
@@ -302,17 +485,17 @@ def relatorio(r, nome_doc=""):
             L.append("Tempo %s: %.2f s" % (texto, r[chave]))
     if "pedidos" in r:
         L.append("Pedidos pelo canal: %s" % r["pedidos"])
-    L.append("Opcoes: %s" % json.dumps(r.get("opcoes", {}), ensure_ascii=False))
+    L.append("Opções: %s" % json.dumps(r.get("opcoes", {}), ensure_ascii=False))
     if r.get("modelo"):
         L.append("")
         L.append("Modelo:")
         L.extend("  " + s for s in r["modelo"])
     if r.get("x") is not None:
         L.append("")
-        L.append("Ponto final (%s):" % ("escrito na planilha" if r.get("mantida") else "nao escrito"))
+        L.append("Ponto final (%s):" % ("escrito na planilha" if r.get("mantida") else "não escrito"))
         nomes = r.get("nomes_x") or []
         diferentes = [(nomes[j] if j < len(nomes) else "x%d" % j, v) for j, v in enumerate(r["x"]) if v != 0.0]
-        L.append("  %d de %d variaveis diferentes de zero" % (len(diferentes), len(r["x"])))
+        L.append("  %d de %d variáveis diferentes de zero" % (len(diferentes), len(r["x"])))
         for nome, v in diferentes[:300]:
             L.append("  %-14s %.10g" % (nome, v))
     if r.get("traceback"):

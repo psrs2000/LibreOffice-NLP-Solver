@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Testes do programa externo (extensao/externo/nlpsolver_scipy.py) e do
-protocolo, SEM LibreOffice: uma "planilha falsa" em Python puro faz o papel
+protocolo (inclusive o Parar), SEM LibreOffice: uma "planilha falsa" em Python puro faz o papel
 do avaliador, e o lado do LibreOffice (canal + sessao.servir) e o mesmo
 codigo da extensao.
 
@@ -11,12 +11,15 @@ Precisa de um Python com SciPy (o mesmo que a extensao vai usar).
 import math
 import os
 import sys
+import tempfile
+import time
 import types
 import unittest
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(AQUI), "extensao", "pythonpath"))
 
+from nlpsolver_lo.avaliador import Interrompido  # noqa: E402
 from nlpsolver_lo.canal import Canal  # noqa: E402
 from nlpsolver_lo.sessao import conferir, servir  # noqa: E402
 
@@ -57,19 +60,38 @@ def modelo(n, m, x0, obj, sentido, linhas, lb=None, ub=None, inteiras=(), linear
             "nomes_x": ["x%d" % j for j in range(n)], "nomes_y": ["y%d" % k for k in range(m)]}
 
 
-def resolver(mod, F, opcoes=None):
+class PlanilhaQueInterrompe(PlanilhaFalsa):
+    """Simula o Parar clicado no meio de um gradiente (o pulso do Avaliador)."""
+
+    def __init__(self, F, no_gradiente):
+        PlanilhaFalsa.__init__(self, F)
+        self.no_gradiente = no_gradiente
+        self.n_grad = 0
+
+    def grad(self, x, h):
+        self.n_grad += 1
+        if self.n_grad == self.no_gradiente:
+            raise Interrompido()
+        return PlanilhaFalsa.grad(self, x, h)
+
+
+def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None):
     canal = Canal([sys.executable])
     try:
         ola = canal.receber(timeout=120)
         assert ola.get("ok"), ola
         canal.enviar({"cmd": "resolver", "modelo": mod, "opcoes": opcoes or {}})
         progresso = []
-        fim = servir(canal, PlanilhaFalsa(F), progresso=lambda msg: progresso.append(msg) and False,
-                     timeout=300)
+        fim = servir(canal, avaliador or PlanilhaFalsa(F),
+                     progresso=lambda msg: progresso.append(msg) and False,
+                     timeout=300, pulso=(lambda: None) if deve_parar else None, deve_parar=deve_parar)
         fim["_progresso"] = progresso
         return fim
     finally:
         canal.fechar()
+
+
+ROSENBROCK = lambda x: [(1 - x[0]) ** 2 + 100 * (x[1] - x[0] ** 2) ** 2]
 
 
 class TestesLineares(unittest.TestCase):
@@ -187,6 +209,61 @@ class TestesNaoLineares(unittest.TestCase):
         r = resolver(mod, F)
         self.assertEqual(r["status"], "erro")
         self.assertIn("y0", r["mensagem"])
+
+
+class TestesParar(unittest.TestCase):
+    def test_parar_entre_iteracoes(self):
+        # Rosenbrock a partir de longe leva dezenas de iteracoes; para depois de 40 avaliacoes
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        pf = PlanilhaFalsa(ROSENBROCK)
+        r = resolver(mod, None, avaliador=pf, deve_parar=lambda: pf.n_aval > 40)
+        self.assertEqual(r["status"], "interrompido", r)
+        self.assertIsNotNone(r["x"])
+        self.assertIn("interrompido", r["mensagem"])
+        self.assertLess(r["iteracoes"], 30)
+
+    def test_parar_no_meio_do_gradiente(self):
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        pf = PlanilhaQueInterrompe(ROSENBROCK, no_gradiente=4)
+        r = resolver(mod, None, avaliador=pf)
+        self.assertEqual(r["status"], "interrompido", r)
+        self.assertIsNotNone(r["x"])
+        self.assertEqual(pf.n_grad, 4)  # nenhum gradiente depois do Parar
+
+    def test_parar_no_linear(self):
+        F = lambda x: [2 * x[0] + 3 * x[1], x[0] + x[1]]
+        mod = modelo(2, 2, [0, 0], 0, "min", [(">=", ("y", 1), ("c", 4))], linear=True)
+        r = resolver(mod, F, deve_parar=lambda: True)
+        self.assertEqual(r["status"], "interrompido", r)
+        self.assertIsNone(r["x"])
+
+    def test_tempo_maximo(self):
+        lento = lambda x: (time.sleep(0.002), ROSENBROCK(x))[1]
+        mod = modelo(2, 1, [-1.5, 2.0], 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        r = resolver(mod, lento, {"tempo_max": 0.05})
+        self.assertEqual(r["status"], "interrompido", r)
+        self.assertIn("tempo", r["mensagem"])
+
+    def test_externo_mudo_e_encerrado(self):
+        # Um "externo" que nunca responde depois do pedido: o Parar o encerra.
+        pasta = tempfile.mkdtemp()
+        prog = os.path.join(pasta, "mudo.py")
+        with open(prog, "w") as fh:
+            fh.write("import sys, json, time\n"
+                     "sys.stdout.write(json.dumps({'cmd': 'ola', 'ok': True}) + '\\n'); sys.stdout.flush()\n"
+                     "sys.stdin.readline()\n"
+                     "time.sleep(60)\n")
+        canal = Canal([sys.executable], programa=prog)
+        try:
+            self.assertTrue(canal.receber(timeout=30)["ok"])
+            canal.enviar({"cmd": "resolver"})
+            t = time.perf_counter()
+            with self.assertRaises(Interrompido):
+                servir(canal, PlanilhaFalsa(ROSENBROCK), pulso=lambda: None,
+                       deve_parar=lambda: True, espera_parada=0.5)
+            self.assertLess(time.perf_counter() - t, 5)
+        finally:
+            canal.matar()
 
 
 class TestesConferencia(unittest.TestCase):

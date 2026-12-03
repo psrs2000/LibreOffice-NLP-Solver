@@ -18,6 +18,10 @@ import time
 CLEAR_VALOR_TEXTO = 1 | 2 | 4  # CellFlags VALUE | DATETIME | STRING
 
 
+class Interrompido(Exception):
+    """O usuario pediu para parar."""
+
+
 class Avaliador(object):
     def __init__(self, doc, modelo):
         self.doc = doc
@@ -26,6 +30,9 @@ class Avaliador(object):
         self.t_planilha = 0.0
         self._x = None
         self._ativo = False
+        # Chamado durante gradientes longos para manter a janela viva; se
+        # devolver True, o gradiente e abandonado (Interrompido).
+        self.pulso = None
 
     # -- ciclo de vida ----------------------------------------------------------
     def iniciar(self):
@@ -61,6 +68,15 @@ class Avaliador(object):
             except Exception:
                 pass
             self._ativo = False
+
+    def restaurar_depois(self):
+        """Volta aos valores originais depois de finalizar (o usuario escolheu restaurar)."""
+        doc = self.doc
+        doc.lockControllers()
+        try:
+            self.restaurar()
+        finally:
+            doc.unlockControllers()
 
     def restaurar(self):
         self._escrever(self._x_original)
@@ -112,7 +128,11 @@ class Avaliador(object):
         x = self._x
         dy = []
         variaveis = self.m.variaveis
+        pulso = self.pulso
         for j, hj in enumerate(h):
+            if pulso is not None and pulso():
+                self.t_planilha += time.perf_counter() - t
+                raise Interrompido()
             if not hj:
                 dy.append([0.0] * len(y0))
                 continue

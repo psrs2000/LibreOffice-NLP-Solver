@@ -41,7 +41,8 @@ planilha que tenha um modelo do Solver salvo. Precisa de um Python com SciPy
 |---|---|---|
 | [1](fase1/README.md) | concluída (medida no Windows) | Medição do custo de recálculo e do canal de texto, antes de construir a janela |
 | [2](extensao/README.md) | concluída (validada no Windows) | Protocolo de texto e solver sem janela: avaliação, gradiente do lado da extensão, LP por extração de coeficientes (HiGHS, com inteiros), NLP com SciPy (SLSQP com `asinh`) |
-| 3 | próxima | Janela do solver, progresso, botão Parar e opções |
+| 3, parte 1 | pronta, falta testar no Windows | Janela do solve: progresso, botão Parar, escolha entre manter a solução e restaurar os valores originais |
+| 3, parte 2 | próxima | Janela do modelo (objetivo, variáveis, restrições, método e opções), como a do Solver do Excel |
 
 ## Estrutura do repositório
 
@@ -50,6 +51,7 @@ extensao/        a extensão (.oxt) e o programa externo com SciPy
 dist/            a extensão pronta para instalar
 construir_oxt.py gera dist/solver-nlp.oxt a partir de extensao/
 ferramentas/     rodar_headless.py: resolve planilhas sem abrir a janela (testes)
+                 testar_janela.py: testa a janela numa tela virtual (Linux)
 testes/          testes do programa externo e do protocolo, sem LibreOffice
 fase1/           medição do recálculo (Fase 1)
 ```

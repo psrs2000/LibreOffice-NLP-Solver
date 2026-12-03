@@ -28,7 +28,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.2.1"
+VERSAO = "0.3.0"
 
 
 def log(*partes):
@@ -61,6 +61,8 @@ class Planilha(object):
         r = self.receber()
         self.n_pedidos += 1
         if not r.get("ok"):
+            if r.get("parar"):
+                raise Parada()
             raise ErroPlanilha(r.get("erro", "erro na planilha"))
         return r
 
@@ -166,8 +168,8 @@ class Problema(object):
         np = self.np
         for k in self.y_usados:
             if not np.isfinite(y[k]):
-                raise ErroPlanilha("a celula %s deu erro (ou nao tem numero) no ponto que estava sendo "
-                                   "avaliado. Confira as formulas ou os limites das variaveis."
+                raise ErroPlanilha("a célula %s deu erro (ou não tem número) no ponto que estava sendo "
+                                   "avaliado. Confira as fórmulas ou os limites das variáveis."
                                    % self.nomes_y[k])
 
     def violacao(self, x, y):
@@ -199,8 +201,8 @@ def resolver(mod, op, plan, np, scipy_opt):
         res = resolver_lp(P, plan, op, np, scipy_opt)
         if res["status"] == "nao_linear" and op.get("metodo", "auto") == "auto":
             # O modelo dizia ser linear, mas nao e: segue com o metodo nao linear.
-            aviso = ("O modelo salvo esta marcado como linear, mas nao e (a celula %s nao se comporta "
-                     "como uma funcao linear; erro relativo %.2g). Usei o metodo nao linear."
+            aviso = ("O modelo salvo está marcado como linear, mas não é (a célula %s não se comporta "
+                     "como uma função linear; erro relativo %.2g). Usei o método não linear."
                      % (res["celula"], res["erro_linearidade"]))
             log(aviso)
             res = resolver_slsqp(P, plan, op, np, scipy_opt)
@@ -208,7 +210,7 @@ def resolver(mod, op, plan, np, scipy_opt):
         return res
     if metodo == "slsqp":
         return resolver_slsqp(P, plan, op, np, scipy_opt)
-    return {"status": "erro", "mensagem": "metodo desconhecido: %r" % metodo}
+    return {"status": "erro", "mensagem": "método desconhecido: %r" % metodo}
 
 
 # ---------------------------------------------------------------------------
@@ -243,8 +245,8 @@ def resolver_lp(P, plan, op, np, scipy_opt):
     tol_lin = float(op.get("tol_linear", 1e-6))
     if erro_lin > tol_lin:
         return {"status": "nao_linear", "x": None, "metodo": "LP",
-                "mensagem": "O modelo nao e linear: a celula %s nao se comporta como uma funcao linear "
-                            "(erro relativo %.2g). Use o metodo nao linear." % (P.nomes_y[pior], erro_lin),
+                "mensagem": "O modelo não é linear: a célula %s não se comporta como uma função linear "
+                            "(erro relativo %.2g). Use o método não linear." % (P.nomes_y[pior], erro_lin),
                 "erro_linearidade": erro_lin, "celula": P.nomes_y[pior]}
 
     nm = P.n + P.m
@@ -282,7 +284,7 @@ def resolver_lp(P, plan, op, np, scipy_opt):
 def resolver_slsqp(P, plan, op, np, scipy_opt):
     if P.inteiras:
         return {"status": "erro", "x": None, "metodo": "SLSQP",
-                "mensagem": "Variaveis inteiras ou binarias ainda so funcionam no metodo linear."}
+                "mensagem": "Variáveis inteiras ou binárias ainda só funcionam no método linear."}
     passo = float(op.get("passo", 1e-6))
     max_iter = int(op.get("max_iter", 500))
     ftol = float(op.get("ftol", 1e-9))
@@ -340,6 +342,7 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             fk = P.objetivo(y_de(estado["x"]))
             plan.progresso(iter=estado["k"], f=fk, texto=rotulo)
             if tempo_max and time.perf_counter() - t_ini > tempo_max:
+                estado["motivo"] = "tempo máximo atingido"
                 raise Parada()
 
         interrompido = False
@@ -350,7 +353,8 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             x = np.clip(np.array(res.x, dtype=float), P.lb, P.ub)
             ok, msg, nit = bool(res.success), str(res.message), int(res.nit)
         except Parada:
-            x, ok, msg, nit = estado["x"], False, "interrompido", estado["k"]
+            x, ok, nit = estado["x"], False, estado["k"]
+            msg = estado.get("motivo", "interrompido pelo usuário")
             interrompido = True
         y = y_de(x)
         log("%s: ok=%s nit=%d f=%r msg=%s" % (rotulo, ok, nit, P.objetivo(y), msg))
@@ -438,7 +442,7 @@ def main():
         import scipy.optimize as scipy_opt
     except Exception as e:
         enviar({"cmd": "ola", "ok": False, "python": sys.version.split()[0],
-                "erro": "SciPy indisponivel neste Python (%s: %s)" % (type(e).__name__, e)})
+                "erro": "SciPy indisponível neste Python (%s: %s)" % (type(e).__name__, e)})
         return
     enviar({"cmd": "ola", "ok": True, "versao": VERSAO, "python": sys.version.split()[0],
             "executavel": sys.executable, "scipy": scipy.__version__, "numpy": np.__version__})
@@ -460,7 +464,7 @@ def main():
         try:
             res = resolver(msg["modelo"], msg.get("opcoes") or {}, plan, np, scipy_opt)
         except Parada:
-            res = {"status": "interrompido", "x": None, "mensagem": "interrompido pelo usuario"}
+            res = {"status": "interrompido", "x": None, "mensagem": "interrompido pelo usuário"}
         except ErroPlanilha as e:
             res = {"status": "erro", "x": None, "mensagem": "Erro na planilha: %s" % e}
         except Exception:

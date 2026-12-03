@@ -22,8 +22,8 @@ So biblioteca padrao: roda no Python do LibreOffice.
 import math
 import re
 
-RELACOES = {1: "<=", 2: "=", 3: ">=", 4: "inteiro", 5: "binario", 6: "todos diferentes"}
-MOTORES = {1: "GRG Nao Linear", 2: "LP Simplex", 3: "Evolutivo"}
+RELACOES = {1: "<=", 2: "=", 3: ">=", 4: "inteiro", 5: "binário", 6: "todos diferentes"}
+MOTORES = {1: "GRG Não Linear", 2: "LP Simplex", 3: "Evolutivo"}
 SENTIDOS = {1: "max", 2: "min", 3: "valor"}
 
 FLAG_FORMULA = 16  # com.sun.star.sheet.CellFlags.FORMULA
@@ -207,8 +207,8 @@ class Restricao(object):
             rhs = self.rhs_celulas.nome
         else:
             rhs = repr(self.rhs_const)
-        tipo = "limite de variavel" if self.e_limite else (
-            "restricao" if self.rel in (1, 2, 3) else "tipo de variavel")
+        tipo = "limite de variável" if self.e_limite else (
+            "restrição" if self.rel in (1, 2, 3) else "tipo de variável")
         return "%s %s %s   [%s]" % (self.lhs.nome, RELACOES.get(self.rel, "?"), rhs, tipo)
 
 
@@ -221,16 +221,16 @@ class Modelo(object):
         obj = self.objetivo.nome if self.objetivo is not None else "(nenhuma)"
         alvo = " = %r" % self.valor_alvo if self.sentido == "valor" else ""
         L.append("Objetivo: %s %s%s" % (self.sentido, obj, alvo))
-        L.append("Variaveis: %s  (n = %d)" % (self.variaveis.nome, self.n))
-        L.append("Metodo salvo: %s; nao negativas: %s; supor linear: %s"
+        L.append("Variáveis: %s  (n = %d)" % (self.variaveis.nome, self.n))
+        L.append("Método salvo: %s; não negativas: %s; supor linear: %s"
                  % (MOTORES.get(self.motor, "?%s" % self.motor),
-                    "sim" if self.nao_negativo else "nao", "sim" if self.linear else "nao"))
-        L.append("Restricoes (%d):" % len(self.restricoes))
+                    "sim" if self.nao_negativo else "não", "sim" if self.linear else "não"))
+        L.append("Restrições (%d):" % len(self.restricoes))
         for r in self.restricoes:
             L.append("  %2d) %s" % (r.indice, r.descricao()))
         if self.inteiras:
-            L.append("Variaveis inteiras: %d" % len(self.inteiras))
-        L.append("Celulas lidas por avaliacao: %d; linhas de restricao: %d" % (self.m, len(self.linhas)))
+            L.append("Variáveis inteiras: %d" % len(self.inteiras))
+        L.append("Células lidas por avaliação: %d; linhas de restrição: %d" % (self.m, len(self.linhas)))
         return L
 
     def para_solver(self):
@@ -267,7 +267,7 @@ def _folha_do_modelo(doc):
             return doc.getCurrentController().getActiveSheet()
         except Exception:
             return doc.Sheets.getByIndex(0)
-    raise ErroModelo("Nenhum modelo do Solver encontrado nesta planilha (falta o nome "
+    raise ErroModelo("Nenhum modelo do Solver foi encontrado nesta planilha (falta o nome "
                      "oculto 'solver_adj'). Defina o modelo no Solver e salve o arquivo.")
 
 
@@ -294,10 +294,10 @@ def ler_modelo(doc):
     m.folha = folha.Name
     m.variaveis = _resolver_celulas(doc, obter("solver_adj"), folha)
     if m.variaveis is None:
-        raise ErroModelo("Nao consegui interpretar as celulas variaveis: %r" % texto("solver_adj"))
+        raise ErroModelo("Não consegui interpretar as células variáveis: %r" % texto("solver_adj"))
     m.objetivo = _resolver_celulas(doc, obter("solver_opt"), folha)
     if m.objetivo is not None and m.objetivo.n != 1:
-        raise ErroModelo("A celula do objetivo deve ser uma so: %s" % m.objetivo.nome)
+        raise ErroModelo("A célula do objetivo deve ser uma só: %s" % m.objetivo.nome)
     m.sentido = SENTIDOS.get(inteiro("solver_typ", 1), "max")
     m.valor_alvo = _numero(texto("solver_val")) or 0.0
     if m.objetivo is None:
@@ -309,13 +309,13 @@ def ler_modelo(doc):
 
     # Variaveis: nao podem ter formula; vazio conta como 0.
     if m.variaveis.tem_formula():
-        raise ErroModelo("Ha formulas nas celulas variaveis (%s). Elas devem conter so numeros."
+        raise ErroModelo("Há fórmulas nas células variáveis (%s). Elas devem conter só números."
                          % m.variaveis.nome)
     bruto = m.variaveis.ler_bruto()
     m.vazias = [k for k, v in enumerate(bruto) if v == "" or v is None]
     texto_x = [k for k, v in enumerate(bruto) if isinstance(v, str) and v != ""]
     if texto_x:
-        raise ErroModelo("Ha texto nas celulas variaveis (%s)." % m.variaveis.nomes_celulas()[texto_x[0]])
+        raise ErroModelo("Há texto nas células variáveis (%s)." % m.variaveis.nomes_celulas()[texto_x[0]])
     m.x0 = [v if isinstance(v, float) else 0.0 for v in bruto]
     m.n = m.variaveis.n
     m.nomes_x = m.variaveis.nomes_celulas()
@@ -326,7 +326,7 @@ def ler_modelo(doc):
         lhs = _resolver_celulas(doc, obter("solver_lhs%d" % i), folha)
         rel = inteiro("solver_rel%d" % i, 0)
         if lhs is None:
-            raise ErroModelo("Restricao %d: nao consegui ler o lado esquerdo (%r)."
+            raise ErroModelo("Restrição %d: não consegui ler o lado esquerdo (%r)."
                              % (i, texto("solver_lhs%d" % i)))
         rhs_cel, rhs_const, rhs_txt = None, None, None
         if rel in (1, 2, 3):
@@ -336,10 +336,10 @@ def ler_modelo(doc):
             if rhs_cel is None:
                 rhs_const = _numero(rhs_txt)
                 if rhs_const is None:
-                    raise ErroModelo("Restricao %d: lado direito nao suportado (%r). Use um numero "
-                                     "ou uma referencia a celulas." % (i, rhs_txt))
+                    raise ErroModelo("Restrição %d: lado direito não suportado (%r). Use um número "
+                                     "ou uma referência a células." % (i, rhs_txt))
         elif rel not in (4, 5, 6):
-            raise ErroModelo("Restricao %d: tipo de relacao desconhecido (%r)." % (i, rel))
+            raise ErroModelo("Restrição %d: tipo de relação desconhecido (%r)." % (i, rel))
         m.restricoes.append(Restricao(i, lhs, rel, rhs_cel, rhs_const, rhs_txt))
 
     _montar(m)
@@ -391,11 +391,11 @@ def _montar(m):
         if len(fontes) == 1:
             fontes = fontes * quantos
         if len(fontes) != quantos:
-            raise ErroModelo("Restricao %d: os dois lados tem tamanhos diferentes (%d e %d celulas)."
+            raise ErroModelo("Restrição %d: os dois lados têm tamanhos diferentes (%d e %d células)."
                              % (r.indice, quantos, len(fontes)))
         for f in fontes:
             if f[0] == "c" and (f[1] is None or math.isnan(f[1])):
-                raise ErroModelo("Restricao %d: o lado direito tem celula vazia ou com texto (%s)."
+                raise ErroModelo("Restrição %d: o lado direito tem célula vazia ou com texto (%s)."
                                  % (r.indice, cel.nome))
         return fontes
 
@@ -404,7 +404,7 @@ def _montar(m):
         if r.rel in (4, 5):
             coords = r.lhs.coordenadas()
             if not all(c in pos_x for c in coords):
-                raise ErroModelo("Restricao %d: 'inteiro'/'binario' so vale para celulas variaveis."
+                raise ErroModelo("Restrição %d: 'inteiro'/'binário' só vale para células variáveis."
                                  % r.indice)
             for c in coords:
                 j = pos_x[c]
@@ -416,7 +416,7 @@ def _montar(m):
             r.e_limite = True
             continue
         if r.rel == 6:
-            raise ErroModelo("Restricao %d: 'todos diferentes' ainda nao e suportada." % r.indice)
+            raise ErroModelo("Restrição %d: 'todos diferentes' ainda não é suportada." % r.indice)
         a = fontes_lhs(r.lhs)
         b = fontes_rhs(r, len(a))
         if all(f[0] == "x" for f in a) and all(f[0] == "c" for f in b):
@@ -431,7 +431,7 @@ def _montar(m):
         rel = RELACOES[r.rel]
         for k, (fa, fb) in enumerate(zip(a, b)):
             linhas.append({"rel": rel, "a": list(fa), "b": list(fb),
-                           "origem": "restricao %d, elemento %d" % (r.indice, k + 1)})
+                           "origem": "restrição %d, elemento %d" % (r.indice, k + 1)})
 
     if m.nao_negativo:
         for j in range(n):
@@ -439,7 +439,7 @@ def _montar(m):
                 lb[j] = 0.0
     for j in range(n):
         if lb[j] > ub[j]:
-            raise ErroModelo("A variavel %s tem limite inferior (%g) maior que o superior (%g)."
+            raise ErroModelo("A variável %s tem limite inferior (%g) maior que o superior (%g)."
                              % (m.nomes_x[j], lb[j], ub[j]))
 
     m.lb, m.ub, m.inteiras = lb, ub, inteiras
