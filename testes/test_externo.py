@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """
 Testes do programa externo (extensao/externo/nlpsolver_scipy.py) e do
 protocolo (inclusive o Parar), SEM LibreOffice: uma "planilha falsa" em Python puro faz o papel
@@ -22,6 +25,12 @@ sys.path.insert(0, os.path.join(os.path.dirname(AQUI), "extensao", "pythonpath")
 from nlpsolver_lo.avaliador import Interrompido  # noqa: E402
 from nlpsolver_lo.canal import Canal  # noqa: E402
 from nlpsolver_lo.sessao import conferir, servir  # noqa: E402
+
+# Comando do Python externo nos testes. NLPSOLVER_TESTE_CMD (uma lista em JSON)
+# troca o Python deste processo por outro, por exemplo um que so enxergue o
+# NumPy e o SciPy descompactados pelo instalador.
+import json  # noqa: E402
+PYTHON_EXTERNO = json.loads(os.environ.get("NLPSOLVER_TESTE_CMD") or "null") or [sys.executable]
 
 
 class PlanilhaFalsa(object):
@@ -79,7 +88,7 @@ class PlanilhaQueInterrompe(PlanilhaFalsa):
 
 
 def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None, pausado=None):
-    canal = Canal([sys.executable])
+    canal = Canal(PYTHON_EXTERNO)
     try:
         ola = canal.receber(timeout=120)
         assert ola.get("ok"), ola

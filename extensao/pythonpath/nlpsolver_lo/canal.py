@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """
 Canal de texto com o Python externo (o que tem SciPy).
 
@@ -20,6 +23,8 @@ import sys
 import tempfile
 import threading
 import time
+
+from . import instalador
 
 PASTA_EXTERNO = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                              "externo")
@@ -61,9 +66,17 @@ def candidatos_python():
         if cmd and cmd not in cands:
             cands.append(cmd)
 
+    # O Python que a propria extensao instalou (instalador.py) vem primeiro:
+    # foi posto la justamente para isto. NLPSOLVER_PYTHON=proprio usa so ele
+    # (para testar a instalacao automatica num computador que ja tem Python).
+    proprio = instalador.comando_proprio()
     var = os.environ.get("NLPSOLVER_PYTHON")
+    if var and var.strip().lower() == "proprio":
+        return [proprio] if proprio else []
     if var:
         add([var])
+    if proprio:
+        add(proprio)
     if os.name == "nt":
         py = shutil.which("py")
         if py:
@@ -282,10 +295,9 @@ def obter_canal(timeout_partida=120.0, pulso=None):
             return canal
         tentativas.append("%s: %s" % (" ".join(cmd), ola.get("erro", "sem SciPy")))
         canal.fechar()
-    raise ErroCanal("Nenhum Python com SciPy foi encontrado.\n\nTentativas:\n  %s\n\n"
-                    "Instale o Python (python.org) e rode 'py -m pip install scipy', ou defina a "
-                    "variável de ambiente NLPSOLVER_PYTHON com o caminho do python.exe."
-                    % ("\n  ".join(tentativas) or "(nenhum Python encontrado)"))
+    raise ErroCanal("Nenhum Python com SciPy foi encontrado.\n\nTentativas:\n  %s\n\n%s"
+                    % ("\n  ".join(tentativas) or "(nenhum Python encontrado)",
+                       instalador.instrucoes_manuais()))
 
 
 def descartar_canal():

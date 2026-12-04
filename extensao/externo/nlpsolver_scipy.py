@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """
 Solver NLP para LibreOffice - programa externo (roda no Python do usuario,
 o que tem NumPy e SciPy).
@@ -33,7 +36,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.6.5"
+VERSAO = "0.7.0"
 
 
 def log(*partes):

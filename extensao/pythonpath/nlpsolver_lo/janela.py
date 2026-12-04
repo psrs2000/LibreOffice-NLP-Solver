@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """
 Janela do solve: progresso durante o solve, botao Parar (que PAUSA: a
 planilha mostra o ultimo ponto e o usuario escolhe entre Continuar e
@@ -119,6 +122,9 @@ class JanelaSolve(object):
         self.erro = None
         self.solve = None
         self.t_inicio = None  # quando a janela comecou a trabalhar (perf_counter)
+        # Sem Python com SciPy e com instalacao automatica possivel, a janela
+        # fecha sem a tela de resultado: quem chamou oferece a instalacao.
+        self.fechar_sem_python = False
         self._t0 = time.perf_counter()
         self._iter = None
         self._f = None
@@ -223,6 +229,9 @@ class JanelaSolve(object):
             self.solve.executar(self)
         except Exception:
             self.erro = traceback.format_exc()
+        if self.fechar_sem_python and not self.erro and self.solve.r.get("status") == "sem_python":
+            self.dlg.endDialog(0)
+            return
         try:
             est = dict(self._est, metodo=self._metodo_eventos)
             self.solve.r["janela"] = est

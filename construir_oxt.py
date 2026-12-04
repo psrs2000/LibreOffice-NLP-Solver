@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Empacota extensao/ em dist/solver-nlp.oxt (um .zip).
 
 Uso:  python construir_oxt.py [destino.oxt]
@@ -27,6 +30,13 @@ def construir(destino=DESTINO):
                 info.external_attr = 0o644 << 16
                 with open(caminho, "rb") as fh:
                     z.writestr(info, fh.read())
+        licenca = os.path.join(AQUI, "LICENSE")
+        if os.path.isfile(licenca):
+            info = zipfile.ZipInfo("LICENSE", date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            with open(licenca, "rb") as fh:
+                z.writestr(info, fh.read())
     return destino
 
 

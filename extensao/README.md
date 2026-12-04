@@ -10,9 +10,10 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
 
 ## Como instalar e usar (Windows)
 
-1. Precisa de um Python com SciPy no computador (o mesmo da Fase 1 serve).
-   Se ainda não tiver: instale o Python do python.org e rode
-   `py -m pip install scipy`.
+1. O otimizador roda num Python com SciPy. Se o computador já tiver um
+   (por exemplo, o do python.org com `py -m pip install scipy`), a extensão
+   usa esse. Se não tiver, no primeiro **Resolver** ela oferece instalar um
+   sozinha (veja [Instalação automática do Python](#instalação-automática-do-python)).
 2. No LibreOffice: **Ferramentas → Gerenciador de extensões → Adicionar** e
    escolha `solver-nlp.oxt`. Feche e abra o LibreOffice.
 3. Abra a planilha e use **Ferramentas → Solver NLP...** (logo abaixo do
@@ -26,6 +27,47 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
 4. O relatório completo fica em `%TEMP%\nlpsolver\solve_<nome da planilha>.txt`
    (e um `.json` com os números). O que o Python externo escreve de
    diagnóstico fica em `%TEMP%\nlpsolver\externo_stderr.log`.
+
+### Instalação automática do Python
+
+O Python que vem com o LibreOffice não tem NumPy nem SciPy, e não dá para
+instalar o SciPy nele (não tem pip, e a pasta do LibreOffice exige
+administrador e é trocada a cada atualização). Por isso, no Windows, quando
+não há nenhum Python com SciPy que funcione, o primeiro **Resolver**
+pergunta se pode baixar e instalar um, só para o Solver NLP:
+
+* **o que baixa**: o Python 3.14.10 "embeddable" oficial do python.org (um
+  `.zip` pronto para uso, sem instalador, que não mexe no registro nem no
+  PATH) e as rodas do NumPy 2.5.5 e do SciPy 1.18.1, do PyPI: 63 MB no
+  Windows de 64 bits (x64), 48 MB no ARM64. Versões e assinaturas (SHA-256)
+  ficam fixas na extensão; um arquivo que não confira não é usado;
+* **onde põe**: `%LOCALAPPDATA%\NLPSolver\python` (uns 160 MB), sem
+  administrador. Primeiro descompacta numa pasta à parte, testa o import do
+  SciPy e só então põe no lugar: se algo falhar ou você clicar em
+  **Cancelar**, nada fica pela metade;
+* **depois**: o solve começa sozinho. Daí em diante a extensão usa esse
+  Python primeiro (o arquivo `nlpsolver_python.json` na pasta diz as
+  versões). Para desinstalar, basta apagar a pasta `NLPSolver`; remover a
+  extensão não a apaga.
+
+Se você responder **Não**, nada é baixado e a mensagem diz como instalar à
+mão. Atrás de um proxy, vale a configuração de proxy do Windows; se o
+Python do LibreOffice não conseguir abrir a conexão segura, a extensão
+tenta pelo `curl.exe` do Windows. Windows de 32 bits não tem SciPy pronto:
+lá só dá para instalar à mão.
+
+No Linux e no macOS não há instalação automática: o Python costuma vir com
+o sistema, e o SciPy vem do gerenciador de pacotes. A mensagem diz o
+comando (`sudo apt install python3-scipy`, `sudo dnf install
+python3-scipy`, `python3 -m pip install scipy`...).
+
+Para **testar a instalação automática num computador que já tem Python**,
+abra o LibreOffice com a variável `NLPSOLVER_PYTHON=proprio`, que faz a
+extensão usar só o Python instalado por ela (no Prompt de Comando:
+`set NLPSOLVER_PYTHON=proprio` e depois
+`"C:\Program Files\LibreOffice\program\soffice.exe" --calc`). Depois
+do teste, sem a variável, a extensão continua preferindo esse Python; para
+voltar ao seu, apague a pasta `%LOCALAPPDATA%\NLPSolver`.
 
 ### A janela do modelo
 
@@ -236,6 +278,8 @@ extensao/
     modelo.py                lê e grava o modelo (nomes solver_*)
     avaliador.py             a planilha como função y = F(x), com gradiente
     canal.py                 acha o Python externo e conversa com ele
+    instalador.py            baixa, confere e instala o Python com SciPy (Windows)
+    janela_instalador.py     a pergunta e a janela de progresso da instalação
     sessao.py                um solve completo, conferência e relatório
     janela.py                a janela do solve (progresso, pausa, manter/restaurar/continuar)
     editor.py                a janela do modelo e a das opções
@@ -296,7 +340,14 @@ várias vezes mais lento.
   iterações, no meio do gradiente, no linear, por tempo máximo e com o
   externo mudo; a pausa fora do tempo máximo; e o Evolutivo: função com
   degraus, inteiras num modelo não linear, igualdade com polimento, falta
-  de limites, Parar). 27 testes.
+  de limites, Parar; o Multistart). 33 testes.
+* `python testes/test_instalador.py`: a instalação automática do Python,
+  sem internet (um servidor HTTP local serve pacotes falsos): baixar,
+  assinatura errada, arquivo cortado, servidor fora do ar, cancelar,
+  descompactar (sem as pastas `tests`), o arquivo `._pth`, nada pela
+  metade, a ordem dos candidatos. `NLPSOLVER_TESTE_CMD` (uma lista em JSON)
+  faz o `test_externo.py` usar outro Python, por exemplo um que só enxergue
+  o NumPy e o SciPy descompactados pelo instalador.
 * `python3 ferramentas/rodar_headless.py planilha.ods`: resolve dentro de
   um LibreOffice invisível, com o mesmo código da extensão, e grava o
   relatório ao lado da planilha (ou em `--saida`). Opções: `--metodo`,

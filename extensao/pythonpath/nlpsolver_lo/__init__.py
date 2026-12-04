@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """Solver NLP para LibreOffice - parte que roda dentro do LibreOffice.
 
 So biblioteca padrao (o Python que vem com o LibreOffice nao tem NumPy/SciPy):
@@ -10,4 +13,4 @@ So biblioteca padrao (o Python que vem com o LibreOffice nao tem NumPy/SciPy):
   editor     a janela do modelo (objetivo, variaveis, restricoes, metodo)
 """
 
-VERSAO = "0.6.5"
+VERSAO = "0.7.0"

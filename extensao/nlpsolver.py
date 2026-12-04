@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# This Source Code Form is subject to the terms of the Mozilla Public
+# License, v. 2.0. If a copy of the MPL was not distributed with this
+# file, You can obtain one at https://mozilla.org/MPL/2.0/.
 """
 Solver NLP para LibreOffice - componente da extensao.
 
@@ -84,7 +87,7 @@ def resolver_interativo(ctx, doc, extra=None):
     """Menu "Resolver o modelo salvo": janela com progresso, Parar (pausa,
     com Continuar) e a escolha final entre manter a solucao, restaurar os
     valores originais ou continuar a partir do ponto encontrado."""
-    from nlpsolver_lo import sessao
+    from nlpsolver_lo import instalador, sessao
     from nlpsolver_lo.canal import preparar_canal
     from nlpsolver_lo.janela import JanelaSolve
     if not _e_planilha(doc):
@@ -95,9 +98,11 @@ def resolver_interativo(ctx, doc, extra=None):
     nome = _nome_doc(doc)
     original = None
     rodada = 0
+    ofereceu = False
     while True:
         solve = sessao.Solve(doc, {"manter": "perguntar"}, original=original)
         janela = JanelaSolve(ctx, doc, os.path.basename(nome), rodada=rodada)
+        janela.fechar_sem_python = not ofereceu and instalador.disponivel()
         escolha = janela.executar(solve)
         r = solve.r
         if rodada:
@@ -105,6 +110,16 @@ def resolver_interativo(ctx, doc, extra=None):
         elif janela.t_inicio is not None:
             r["t_ate_janela"] = janela.t_inicio - t0
         r.update(extra or {})
+        if r.get("status") == "sem_python" and janela.fechar_sem_python:
+            # Sem Python com SciPy: oferece a instalacao automatica e, se der
+            # certo, resolve de novo (uma vez so).
+            from nlpsolver_lo.janela_instalador import oferecer_e_instalar
+            ofereceu = True
+            if oferecer_e_instalar(ctx, doc):
+                extra = dict(extra or {}, python_instalado=True)
+                preparar_canal()
+                t0 = time.perf_counter()
+                continue
         if escolha == "continuar" and r.get("mantida") and solve.av is not None and not janela.erro:
             # Fica com o ponto na planilha e resolve de novo a partir dele;
             # Restaurar, depois, ainda volta aos valores de antes do primeiro.
