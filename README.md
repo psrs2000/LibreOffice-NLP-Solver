@@ -31,9 +31,10 @@ linhas de texto.
 ## Como experimentar agora
 
 Baixe [`dist/solver-nlp.oxt`](dist/solver-nlp.oxt), instale em
-**Ferramentas → Gerenciador de extensões** e use o menu **Solver NLP** no
-Calc: **Definir o modelo...** abre uma janela como a do Solver do Excel, e
-**Resolver o modelo salvo** resolve o modelo que já está na planilha.
+**Ferramentas → Gerenciador de extensões** e, no Calc, use
+**Ferramentas → Solver NLP...** (logo abaixo do **Solver...** do
+LibreOffice): abre direto uma janela como a do Solver do Excel, já com o
+modelo que estiver na planilha, e o botão **Resolver** resolve.
 Precisa de um Python com SciPy (`py -m pip install scipy`). Detalhes em [extensao/README.md](extensao/README.md).
 
 ## Fases

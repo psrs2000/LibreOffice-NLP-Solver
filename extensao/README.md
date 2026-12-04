@@ -15,13 +15,14 @@ Excel e do LibreOffice: um modelo feito num deles abre nos outros.
    `py -m pip install scipy`.
 2. No LibreOffice: **Ferramentas → Gerenciador de extensões → Adicionar** e
    escolha `solver-nlp.oxt`. Feche e abra o LibreOffice.
-3. Abra a planilha e use o menu **Solver NLP**:
-   * **Definir o modelo...**: abre a janela do modelo (veja abaixo). O botão
-     **Resolver** dessa janela grava o modelo e já resolve.
-   * **Resolver o modelo salvo**: resolve direto, sem passar pela janela do
-     modelo, e abre a janela do solve (veja abaixo).
-   * **Mostrar o modelo salvo**: só mostra como o modelo foi entendido
-     (objetivo, variáveis, restrições).
+3. Abra a planilha e use **Ferramentas → Solver NLP...** (logo abaixo do
+   **Solver...** do LibreOffice). Abre direto a janela do modelo (veja
+   abaixo), já com o modelo que estiver gravado na planilha; o botão
+   **Resolver** grava o modelo e resolve, numa janela com progresso (veja
+   abaixo). Até a 0.6.4 havia um menu **Solver NLP** próprio, com três
+   itens; desde a 0.6.5 é só este item. (O LibreOffice não aceita um item
+   clicável direto na barra de menus: um menu próprio teria de abrir uma
+   lista.)
 4. O relatório completo fica em `%TEMP%\nlpsolver\solve_<nome da planilha>.txt`
    (e um `.json` com os números). O que o Python externo escreve de
    diagnóstico fica em `%TEMP%\nlpsolver\externo_stderr.log`.
@@ -229,7 +230,7 @@ Ainda não tem: "todos diferentes".
 ```
 extensao/
   nlpsolver.py               componente UNO (menu) e macros; só repassa
-  Addons.xcu                 menu "Solver NLP" no Calc
+  Addons.xcu                 item "Solver NLP..." no menu Ferramentas do Calc
   description.xml, META-INF/, descricao/
   pythonpath/nlpsolver_lo/   roda no Python do LibreOffice (só biblioteca padrão)
     modelo.py                lê e grava o modelo (nomes solver_*)

@@ -1,50 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Um item so, "Solver NLP...", no menu Ferramentas do Calc, logo abaixo do
+  "Solver..." do LibreOffice; abre direto a janela do modelo. (Um menu proprio
+  na barra de menus teria de ter submenu: o LibreOffice nao aceita item
+  clicavel direto na barra.) Se o "Solver..." nao estiver no Ferramentas, o
+  item vai para o fim desse menu (MergeFallback AddPath).
+-->
 <oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
                     xmlns:xs="http://www.w3.org/2001/XMLSchema"
                     oor:name="Addons" oor:package="org.openoffice.Office">
   <node oor:name="AddonUI">
-    <node oor:name="OfficeMenuBar">
+    <node oor:name="OfficeMenuBarMerging">
       <node oor:name="io.github.psrs2000.nlpsolver" oor:op="replace">
-        <prop oor:name="Title" oor:type="xs:string">
-          <value xml:lang="en-US">NLP Solver</value>
-          <value xml:lang="pt-BR">Solver NLP</value>
-        </prop>
-        <prop oor:name="Context" oor:type="xs:string">
-          <value>com.sun.star.sheet.SpreadsheetDocument</value>
-        </prop>
-        <node oor:name="Submenu">
-          <node oor:name="m00" oor:op="replace">
-            <prop oor:name="URL" oor:type="xs:string">
-              <value>service:io.github.psrs2000.nlpsolver.Solver?definir</value>
-            </prop>
-            <prop oor:name="Title" oor:type="xs:string">
-              <value xml:lang="en-US">Define the model...</value>
-              <value xml:lang="pt-BR">Definir o modelo...</value>
-            </prop>
-            <prop oor:name="Target" oor:type="xs:string"><value>_self</value></prop>
-            <prop oor:name="Context" oor:type="xs:string"><value>com.sun.star.sheet.SpreadsheetDocument</value></prop>
-          </node>
-          <node oor:name="m01" oor:op="replace">
-            <prop oor:name="URL" oor:type="xs:string">
-              <value>service:io.github.psrs2000.nlpsolver.Solver?resolver</value>
-            </prop>
-            <prop oor:name="Title" oor:type="xs:string">
-              <value xml:lang="en-US">Solve the saved model</value>
-              <value xml:lang="pt-BR">Resolver o modelo salvo</value>
-            </prop>
-            <prop oor:name="Target" oor:type="xs:string"><value>_self</value></prop>
-            <prop oor:name="Context" oor:type="xs:string"><value>com.sun.star.sheet.SpreadsheetDocument</value></prop>
-          </node>
-          <node oor:name="m02" oor:op="replace">
-            <prop oor:name="URL" oor:type="xs:string">
-              <value>service:io.github.psrs2000.nlpsolver.Solver?modelo</value>
-            </prop>
-            <prop oor:name="Title" oor:type="xs:string">
-              <value xml:lang="en-US">Show the saved model</value>
-              <value xml:lang="pt-BR">Mostrar o modelo salvo</value>
-            </prop>
-            <prop oor:name="Target" oor:type="xs:string"><value>_self</value></prop>
-            <prop oor:name="Context" oor:type="xs:string"><value>com.sun.star.sheet.SpreadsheetDocument</value></prop>
+        <node oor:name="ferramentas" oor:op="replace">
+          <prop oor:name="MergePoint" oor:type="xs:string">
+            <value>.uno:ToolsMenu\.uno:SolverDialog</value>
+          </prop>
+          <prop oor:name="MergeCommand" oor:type="xs:string"><value>AddAfter</value></prop>
+          <prop oor:name="MergeFallback" oor:type="xs:string"><value>AddPath</value></prop>
+          <prop oor:name="MergeContext" oor:type="xs:string">
+            <value>com.sun.star.sheet.SpreadsheetDocument</value>
+          </prop>
+          <node oor:name="MenuItems">
+            <node oor:name="m00" oor:op="replace">
+              <prop oor:name="URL" oor:type="xs:string">
+                <value>service:io.github.psrs2000.nlpsolver.Solver?definir</value>
+              </prop>
+              <prop oor:name="Title" oor:type="xs:string">
+                <value xml:lang="en-US">NLP Solver...</value>
+                <value xml:lang="pt-BR">Solver NLP...</value>
+              </prop>
+              <prop oor:name="Target" oor:type="xs:string"><value>_self</value></prop>
+              <prop oor:name="Context" oor:type="xs:string">
+                <value>com.sun.star.sheet.SpreadsheetDocument</value>
+              </prop>
+            </node>
           </node>
         </node>
       </node>

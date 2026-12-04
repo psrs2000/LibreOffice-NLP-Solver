@@ -2,16 +2,14 @@
 """
 Solver NLP para LibreOffice - componente da extensao.
 
-Menu "Solver NLP" no Calc:
-  * Definir o modelo...       janela para definir objetivo, variaveis,
-                              restricoes e metodo (como a do Solver do
-                              Excel); grava o modelo na planilha e, se
-                              pedido, resolve;
-  * Resolver o modelo salvo   le o modelo do Solver gravado na planilha,
-                              resolve com o Python externo (SciPy) numa
-                              janela com progresso e botao Parar, e no fim
-                              pergunta se mantem a solucao;
-  * Mostrar o modelo salvo    so mostra como o modelo foi entendido.
+No Calc, Ferramentas > Solver NLP... (Addons.xcu) chama trigger("definir"):
+a janela para definir objetivo, variaveis, restricoes e metodo (como a do
+Solver do Excel); grava o modelo na planilha e, se pedido, resolve com o
+Python externo (SciPy) numa janela com progresso e botao Parar.
+
+Sem item de menu, mas ainda aceitos pelo trigger (testes e macros):
+  * "resolver"   le o modelo gravado e resolve direto (janela do solve);
+  * "modelo"     so mostra como o modelo foi entendido.
 
 O codigo de verdade esta em pythonpath/nlpsolver_lo (o LibreOffice poe a
 pasta pythonpath no sys.path) e o programa externo em externo/.
