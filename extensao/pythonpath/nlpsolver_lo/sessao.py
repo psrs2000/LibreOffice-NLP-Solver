@@ -7,7 +7,10 @@ Um solve completo, do lado do LibreOffice.
 
   1. le o modelo salvo na planilha;
   2. abre (ou reaproveita) o Python externo com SciPy;
-  3. bloqueia a tela e entrega o problema ao programa externo;
+  3. bloqueia a tela, le as formulas das folhas (no formato do Excel) e
+     entrega o problema ao programa externo, que tenta traduzir as formulas
+     para NumPy e, se a traducao bater com a planilha, resolve sem pedir
+     pontos a planilha;
   4. atende os pedidos dele (avaliar, gradiente, progresso) ate o "fim";
   5. confere a solucao NA PLANILHA (restricoes e limites) e decide se a
      mantem, se restaura os valores originais ou se deixa a decisao para o
@@ -30,6 +33,7 @@ import traceback
 
 from . import VERSAO
 from .avaliador import Avaliador, Interrompido
+from .formulas import NaoLeio, endereco, ler_folhas
 from .canal import (ErroCanal, canal_aberto, canal_preparando, descartar_canal, obter_canal, pasta_logs,
                     preparar_canal)
 from .modelo import ErroModelo, ler_modelo
@@ -407,9 +411,10 @@ class Solve(object):
             r["objetivo_inicial"] = _objetivo(m, y0)
             v0, onde0, ok0 = conferir(m, m.x0, y0, self.tol)
             r["viavel_inicial"], r["violacao_inicial"] = ok0, v0
+            planilha = self._ler_formulas(m, y0, opcoes) if opcoes.get("traduzir", True) else None
             obs.etapa("resolvendo")
             t1 = time.perf_counter()
-            canal.enviar({"cmd": "resolver", "modelo": m.para_solver(), "opcoes": opcoes})
+            canal.enviar({"cmd": "resolver", "modelo": m.para_solver(), "opcoes": opcoes, "planilha": planilha})
             self.pode_pausar = True
             try:
                 fim = servir(canal, av, self._progresso, pulso=self._pulsar,
@@ -419,13 +424,17 @@ class Solve(object):
             r["t_solver"] = time.perf_counter() - t1 - self.t_pausas
             for k in ("status", "mensagem", "metodo", "iteracoes", "tentativas", "aviso",
                       "erro_linearidade", "pedidos", "t_externo", "geracoes", "populacao", "buscas_locais",
-                      "partidas", "amostra"):
+                      "partidas", "amostra", "traducao"):
                 if k in fim:
                     r[k] = fim[k]
+            if (r.get("traducao") or {}).get("modo") == "traduzido":
+                r["avaliacoes_traducao"] = fim.get("avaliacoes")
             x = fim.get("x")
             if x is not None:
                 obs.etapa("conferindo a solução na planilha")
                 y = av.aval(x)
+                if fim.get("y") is not None:
+                    r["dif_traducao"] = _dif_relativa(fim["y"], y)
                 v, onde, ok = conferir(m, x, y, self.tol)
                 f = _objetivo(m, y)
                 melhor = (not ok0) or _melhor(m, f, r["objetivo_inicial"])
@@ -469,6 +478,25 @@ class Solve(object):
                 pass
         return r
 
+    def _ler_formulas(self, m, y0, opcoes):
+        """As folhas no formato do Excel, para o externo traduzir; None se nao deu."""
+        self.obs.etapa("lendo as fórmulas")
+        t0 = time.perf_counter()
+        saidas = [a for c in m.saidas for a in c.areas]
+        try:
+            lido = ler_folhas(self.doc, saidas, m.variaveis.areas, pulso=self._pulsar)
+            self.r["leitura"] = {"t": lido["t"], "celulas": lido["celulas"], "formulas": lido["formulas"],
+                                 "lidas": lido["lidas"], "exatas": lido["exatas"], "puladas": lido["puladas"]}
+            return {"folhas": lido["folhas"], "definidos": lido["definidos"], "folha": m.folha,
+                    "variaveis": [endereco(self.doc, a) for a in m.variaveis.areas],
+                    "saidas": [endereco(self.doc, a) for a in saidas],
+                    "y0": [float(v) for v in y0]}
+        except NaoLeio as e:
+            self.r["leitura"] = {"motivo": str(e), "t": time.perf_counter() - t0}
+        except Exception as e:
+            self.r["leitura"] = {"erro": "%s: %s" % (type(e).__name__, e), "t": time.perf_counter() - t0}
+        return None
+
     def pode_continuar(self):
         """O resultado permite um novo solve a partir do ponto encontrado?"""
         r = self.r
@@ -497,6 +525,19 @@ def resolver_documento(doc, opcoes=None, progresso=None):
 # ---------------------------------------------------------------------------
 # Relatorio
 # ---------------------------------------------------------------------------
+
+def _dif_relativa(a, b):
+    """Maior diferenca relativa entre dois vetores (NaN com NaN conta como igual)."""
+    pior = 0.0
+    for u, v in zip(a, b):
+        u, v = float("nan") if u is None else float(u), float("nan") if v is None else float(v)
+        fu, fv = math.isfinite(u), math.isfinite(v)
+        if fu and fv:
+            pior = max(pior, abs(u - v) / max(1.0, abs(u), abs(v)))
+        elif fu != fv:
+            pior = math.inf
+    return pior
+
 
 def _num(v):
     """Numero para o usuario, com virgula decimal."""
@@ -558,10 +599,40 @@ def resumo(r):
         L.append("Os valores originais foram restaurados.")
     L.append("")
     L.append("Método: %s" % r.get("metodo", "-"))
-    L.append("%s iterações, %s avaliações da planilha, %s (planilha: %s)"
-             % (_num(r.get("iteracoes")), _milhar(r.get("avaliacoes") or 0),
-                _tempo(r.get("t_total", 0.0)), _tempo(r.get("t_planilha", 0.0))))
+    tr = r.get("traducao") or {}
+    if tr.get("modo") == "traduzido":
+        L.append("%s iterações, %s avaliações pelas fórmulas traduzidas e %s na planilha, %s"
+                 % (_num(r.get("iteracoes")), _milhar(r.get("avaliacoes_traducao") or 0),
+                    _milhar(r.get("avaliacoes") or 0), _tempo(r.get("t_total", 0.0))))
+    else:
+        L.append("%s iterações, %s avaliações da planilha, %s (planilha: %s)"
+                 % (_num(r.get("iteracoes")), _milhar(r.get("avaliacoes") or 0),
+                    _tempo(r.get("t_total", 0.0)), _tempo(r.get("t_planilha", 0.0))))
+    L.extend(_linhas_traducao(r))
     return "\n".join(L)
+
+
+def _linhas_traducao(r):
+    """O que aconteceu com a traducao das formulas, para o resumo."""
+    tr, le = r.get("traducao") or {}, r.get("leitura") or {}
+    if not tr and not le:
+        return []
+    if le.get("erro"):
+        return ["Fórmulas: não consegui lê-las (%s); avaliei pela planilha." % le["erro"]]
+    if le.get("motivo"):
+        return ["Fórmulas: avaliei pela planilha, porque o modelo depende de %s." % le["motivo"]]
+    if tr.get("modo") == "traduzido":
+        repetidas = (" (%s delas cópias de %s fórmulas repetidas)"
+                     % (_milhar(tr["agrupadas"]), _milhar(tr.get("grupos") or 0))) if tr.get("agrupadas") else ""
+        L = ["Fórmulas: %s traduzidas para o Python%s, conferidas com a planilha no ponto inicial "
+             "e num ponto de teste." % (_milhar(tr.get("traduzidas") or 0), repetidas)]
+        if r.get("dif_traducao") is not None:
+            L.append("Na solução, a tradução e a planilha diferem em %s (diferença relativa)."
+                     % ("%.1e" % r["dif_traducao"]).replace(".", ","))
+        return L
+    if tr.get("motivo"):
+        return ["Fórmulas: avaliei pela planilha, porque %s." % tr["motivo"]]
+    return []
 
 
 def relatorio(r, nome_doc=""):
@@ -610,6 +681,24 @@ def relatorio(r, nome_doc=""):
         L.append("Pausas: %d, %.1f s no total (fora dos tempos acima)" % (r["pausas"], r.get("t_pausas", 0.0)))
     if "pedidos" in r:
         L.append("Pedidos pelo canal: %s" % r["pedidos"])
+    le, tr = r.get("leitura") or {}, r.get("traducao") or {}
+    if le.get("t") is not None:
+        if "lidas" in le:
+            L.append("Leitura das fórmulas: %.2f s (%s de %s fórmulas, em %s células%s)%s"
+                     % (le["t"], _milhar(le["lidas"]), _milhar(le.get("formulas") or 0),
+                        _milhar(le.get("celulas") or 0),
+                        "; %s pelo caminho exato" % _milhar(le["exatas"]) if le.get("exatas") else "",
+                        "; não li: " + ", ".join(le["puladas"]) if le.get("puladas") else ""))
+        else:
+            L.append("Leitura das fórmulas: %.2f s; %s" % (le["t"], le.get("motivo") or le.get("erro")))
+    if tr:
+        L.append("Tradução: %s; traduzir %.2f s, conferir e preparar %.2f s, avaliar pela tradução %.2f s"
+                 % (tr.get("modo"), tr.get("t_traduzir") or 0.0, tr.get("t_preparar") or 0.0,
+                    tr.get("t_aval") or 0.0))
+        for g in tr.get("grupos_recusados") or []:
+            L.append("  avaliado célula por célula: %s" % g)
+        if tr.get("aviso_grupos"):
+            L.append("  " + tr["aviso_grupos"])
     if r.get("janela"):
         j = r["janela"]
         L.append("Janela: %d atualizações, %.2f s no total, a mais lenta %.0f ms (%s)"

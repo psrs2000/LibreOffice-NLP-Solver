@@ -148,6 +148,43 @@ python.org e do Anaconda/Miniconda.
 
 ## Como resolve
 
+* **Fórmulas traduzidas** (desde a 0.8.0): antes de resolver, a extensão lê
+  as fórmulas de que o objetivo e as restrições dependem e as manda ao
+  Python externo. Lá, o tradutor (`externo/tradutor.py`, o mesmo do Solver
+  NLP do ONLYOFFICE) as converte para NumPy. Cada célula vira um vetor, e
+  as fórmulas arrastadas pela coluna viram uma conta só para a coluna toda.
+  * **Conferência:** a tradução é comparada com a planilha no ponto inicial
+    e num ponto de teste, com todas as variáveis mexidas. O ponto de teste
+    é o único pedido à planilha, e a diferença relativa aceita é 1e-8. Se
+    bater, o método inteiro (GRG, LP, Evolutivo, Multistart) avalia pela
+    tradução; só o progresso passa pelo LibreOffice, no máximo a cada
+    0,2 s, para a janela e o Parar.
+  * **No fim**, a solução é conferida na própria planilha, como sempre, e
+    o relatório mostra a diferença entre a tradução e a planilha ali.
+  * **Leitura:** a extensão segue as referências a partir das células do
+    modelo e só lê o que ele usa. Numa pasta grande com um modelo pequeno,
+    o custo é o do modelo.
+  * **Formato das fórmulas:** o LibreOffice devolve as fórmulas no formato
+    da API dele (`SUM(A1;B2)`, `$Folha.A1`, `FLOOR.XCL`). A conversão para
+    o formato do Excel (`SUM(A1,B2)`, `Folha!A1`, `FLOOR`) é feita no
+    texto: os nomes de função são perguntados ao LibreOffice uma vez por
+    nome. O que foge do comum (matriz `{…}`, interseção, outra pasta) vai
+    pelo caminho exato do LibreOffice (FormulaParser com a gramática
+    OOXML), que custa uns 0,2 ms por fórmula.
+  * **Quando não traduz:**
+    * funções que o tradutor não conhece, desde que mudem com as variáveis;
+    * referências de tabela (`Tabela[Coluna]`);
+    * fórmulas matriciais de várias células;
+    * texto que muda com as variáveis;
+    * referência circular;
+    * a tradução não bater com a planilha.
+
+    Nesses casos o solve avalia pela planilha, como na 0.7.0, e o relatório
+    diz o motivo. A tradução respeita as diferenças do LibreOffice, por
+    exemplo `CEILING` de negativo, `FLOOR` com fator 0 e `GEOMEAN` de
+    negativos.
+  * `{"traduzir": false}` nas opções (por exemplo em
+    `rodar_headless.py --opcoes`) desliga a tradução.
 * **Modelo linear** (Simplex escolhido no modelo, ou "supor linear"): a
   extensão muda cada variável em 1 e lê a planilha, o que dá os
   coeficientes. Depois confere a linearidade num ponto sorteado e resolve
@@ -281,9 +318,11 @@ extensao/
     instalador.py            baixa, confere e instala o Python com SciPy (Windows)
     janela_instalador.py     a pergunta e a janela de progresso da instalação
     sessao.py                um solve completo, conferência e relatório
+    formulas.py              lê as fórmulas do modelo no formato do Excel (para o tradutor)
     janela.py                a janela do solve (progresso, pausa, manter/restaurar/continuar)
     editor.py                a janela do modelo e a das opções
   externo/nlpsolver_scipy.py roda no Python do usuário, com NumPy e SciPy
+  externo/tradutor.py        traduz as fórmulas para NumPy (o mesmo do Solver NLP do ONLYOFFICE)
 ```
 
 ## Protocolo
@@ -293,19 +332,26 @@ Uma mensagem JSON por linha, por stdin/stdout do programa externo:
 | Quem fala | Mensagem | Resposta |
 |---|---|---|
 | externo | `{"cmd":"ola","ok":true,"scipy":"…"}` ao iniciar | — |
-| extensão | `{"cmd":"resolver","modelo":{…},"opcoes":{…}}` | — |
+| extensão | `{"cmd":"resolver","modelo":{…},"opcoes":{…},"planilha":{…}}` | — |
 | externo | `{"cmd":"aval","x":[…]}` | `{"ok":true,"y":[…]}` |
 | externo | `{"cmd":"grad","x":[…],"h":[…]}` | `{"ok":true,"y":[…],"dy":[[…],…]}` |
 | externo | `{"cmd":"progresso","iter":k,"f":…,"x":[…]}` | `{"ok":true,"parar":false}` |
 | — | depois do **Encerrar**, o próximo pedido de qualquer tipo | `{"ok":false,"parar":true}` (uma vez só) |
 | — | depois de uma pausa (**Parar** e **Continuar**), a resposta seguinte | traz também `"pausado": segundos`, que o externo desconta do tempo máximo |
-| externo | `{"cmd":"fim","status":…,"x":[…],…}` | `{"ok":true}` |
+| externo | `{"cmd":"fim","status":…,"x":[…],"traducao":{…},"y":[…],…}` | `{"ok":true}` |
 | extensão | `{"cmd":"sair"}` | — |
 
 `x` são as células variáveis e `y` as células que o modelo precisa ler
 (objetivo primeiro, depois o que as restrições usam). Cada restrição vira
 linhas `a REL b`, onde `a` e `b` são `["x", j]`, `["y", k]` ou
 `["c", constante]`. O processo externo fica vivo entre um solve e outro.
+
+`"planilha"` (desde a 0.8.0; `null` se a leitura não deu) traz as folhas lidas
+(`{"folhas": {nome: {"end", "formulas", "valores"}}, "definidos": […]}`, as
+fórmulas no formato do Excel), os endereços das variáveis e das saídas e
+`"y0"`, as saídas no ponto inicial. Com ela, o externo traduz e confere. O
+`"fim"` traz `"traducao"` (o modo, `"traduzido"` ou `"planilha"`, o motivo,
+contagens e tempos) e `"y"`, as saídas na solução pela tradução.
 
 O Parar responde o próximo pedido com `"parar": true`. O programa externo
 então encerra o método e fica com o último ponto aceito. Depois disso a
@@ -340,7 +386,9 @@ várias vezes mais lento.
   iterações, no meio do gradiente, no linear, por tempo máximo e com o
   externo mudo; a pausa fora do tempo máximo; e o Evolutivo: função com
   degraus, inteiras num modelo não linear, igualdade com polimento, falta
-  de limites, Parar; o Multistart). 33 testes.
+  de limites, Parar; o Multistart; e a tradução das fórmulas: resolve pela
+  tradução, tradução que não bate e fórmula não lida voltam à planilha).
+  36 testes.
 * `python testes/test_instalador.py`: a instalação automática do Python,
   sem internet (um servidor HTTP local serve pacotes falsos): baixar,
   assinatura errada, arquivo cortado, servidor fora do ar, cancelar,
@@ -412,6 +460,12 @@ várias vezes mais lento.
 | Carteira de 32 fundos, máx. AS3 (R²), Multistart (10 partidas) | Linux, 0.6.4 | SLSQP com `asinh` | 156 | 5.477 | 33,1 s | 0,8818 (o mesmo do GRG; outro ótimo achado: 0,5884) |
 | Carteira de 32 fundos: GRG no AS3, depois GRG no AS7 partindo dali | Linux, 0.6.4 | SLSQP com `asinh` | 17 + 13 | 587 + 427 | 3,4 s + 2,6 s | **1,7406** |
 | Ração, Multistart (10 partidas) | Linux, 0.6.4 | SLSQP com `asinh` | — | — | 0,62 s | 1,487816 (1 ótimo; sem o Multistart: 0,04 s) |
+| Carteira, GRG, **fórmulas traduzidas × planilha** | Linux, 0.8.0, linha de comando | SLSQP com `asinh` | 59 × 61 | 11.515 pela tradução + 3 na planilha × 11.912 | **4,8 s** × 68 s (leitura das fórmulas 0,21 s; traduzir e conferir 0,4 s) | 8191,4628 nos dois; tradução e planilha diferem 2,2e-13 na solução |
+| Carteira, GRG, com a janela | Linux, 0.8.0 | SLSQP com `asinh` | 59 | 11.515 + 3 | **5,2 s** | **8191,46**, mantida |
+| Carteira, **Evolutivo**, semente 1, tradução × planilha | Linux, 0.8.0 | evolução própria + 4 buscas locais + SLSQP | 211 × 60 gerações | 37.865 × 21.070 | **8,4 s** × 2 min 21 s | 8191,4628 nos dois |
+| Carteira de 32 fundos, GRG, tradução × planilha | Linux, 0.8.0 | SLSQP com `asinh` | 4 | 141 + 3 × 142 | **1,0 s** × 1,2 s (leitura 0,27 s: 3.452 das 10.422 fórmulas) | 1,7406 nos dois |
+| Ração, LP, tradução × planilha | Linux, 0.8.0 | LP (HiGHS) | 7 | 13 + 3 × 14 | 0,07 s × 0,01 s (ler 0,03 s, traduzir e conferir 0,03 s): o único caso mais lento, por 0,06 s | 1,487816 |
+| Bateria de funções (planilha sintética, 174 fórmulas, 46 pontos) | Linux, LibreOffice 24.2 | tradutor × LibreOffice | — | — | — | **0 diferenças** (fora 12 que o LibreOffice 24.2 não calcula: `XLOOKUP` e `FLOOR` com fator 0) |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

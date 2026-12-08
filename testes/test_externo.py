@@ -87,12 +87,12 @@ class PlanilhaQueInterrompe(PlanilhaFalsa):
         return PlanilhaFalsa.grad(self, x, h)
 
 
-def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None, pausado=None):
+def resolver(mod, F, opcoes=None, avaliador=None, deve_parar=None, pausado=None, planilha=None):
     canal = Canal(PYTHON_EXTERNO)
     try:
         ola = canal.receber(timeout=120)
         assert ola.get("ok"), ola
-        canal.enviar({"cmd": "resolver", "modelo": mod, "opcoes": opcoes or {}})
+        canal.enviar({"cmd": "resolver", "modelo": mod, "opcoes": opcoes or {}, "planilha": planilha})
         progresso = []
         fim = servir(canal, avaliador or PlanilhaFalsa(F),
                      progresso=lambda msg: progresso.append(msg) and False,
@@ -445,6 +445,56 @@ class TestesMultistart(unittest.TestCase):
         r = resolver(mod, F, dict(self.MS, multistart=False))
         self.assertNotIn("partidas", r)
         self.assertAlmostEqual(r["x"][0], 2.0, places=3)
+
+
+def folhas_dados(x0, formulas):
+    """Folha "Dados" com as variaveis em B1:B2 e as formulas (formato do Excel) em B3, B4..."""
+    F = [["", ""], ["", ""]] + [["", f] for f in formulas]
+    V = [["", x0[0]], ["", x0[1]]] + [["", 0.0] for _ in formulas]
+    return {"Dados": {"end": "A1:B%d" % len(F), "formulas": F, "valores": V}}
+
+
+class TestesTraducao(unittest.TestCase):
+    """Com as formulas ("planilha"), o externo resolve pela traducao, depois de
+    conferir com a planilha; se nao bater ou nao der, resolve pela planilha."""
+    X0 = [0.5, 0.5]
+
+    def _resolver(self, F, formulas, saidas="Dados!B3:B3"):
+        y0 = F(self.X0)
+        d = {"folhas": folhas_dados(self.X0, formulas), "definidos": [], "folha": "Dados",
+             "variaveis": ["Dados!B1:B2"], "saidas": [saidas], "y0": y0}
+        d["folhas"]["Dados"]["valores"][2][1] = y0[0]
+        mod = modelo(2, 1, self.X0, 0, "min", [], lb=[-5, -5], ub=[5, 5])
+        plan = PlanilhaFalsa(F)
+        r = resolver(mod, F, avaliador=plan, planilha=d)
+        return r, plan
+
+    def test_resolve_pela_traducao(self):
+        F = lambda x: [(x[0] - 1) ** 2 + 3 * (x[1] - 2) ** 2]
+        r, plan = self._resolver(F, ["=(B1-1)^2+3*(B2-2)^2"])
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertEqual(r["traducao"]["modo"], "traduzido", r["traducao"])
+        self.assertAlmostEqual(r["x"][0], 1.0, places=5)
+        self.assertAlmostEqual(r["x"][1], 2.0, places=5)
+        self.assertEqual(plan.n_aval, 1)              # so o ponto de teste foi a planilha
+        self.assertGreater(r["avaliacoes"], 5)         # o resto, pela traducao
+        self.assertAlmostEqual(r["y"][0], F(r["x"])[0], places=12)
+
+    def test_traducao_que_nao_bate_usa_a_planilha(self):
+        # a formula "lida" difere da planilha fora do ponto inicial: fica a planilha
+        F = lambda x: [(x[0] - 1) ** 2 + 3 * (x[1] - 2) ** 2 + (x[0] - 0.5) ** 2]
+        r, plan = self._resolver(F, ["=(B1-1)^2+3*(B2-2)^2"])
+        self.assertEqual(r["traducao"]["modo"], "planilha", r["traducao"])
+        self.assertIn("ponto de teste", r["traducao"]["motivo"])
+        self.assertAlmostEqual(r["x"][0], 0.75, places=4)   # o otimo da planilha, nao o da formula
+        self.assertGreater(plan.n_aval, 5)
+
+    def test_formula_nao_lida_usa_a_planilha(self):
+        F = lambda x: [(x[0] - 1) ** 2 + 3 * (x[1] - 2) ** 2]
+        r, plan = self._resolver(F, ["=B4*1", "=FORMULA_NAO_LIDA_PELO_SOLVER()"])
+        self.assertEqual(r["traducao"]["modo"], "planilha", r["traducao"])
+        self.assertIn("nao foi lida", r["traducao"]["motivo"])
+        self.assertAlmostEqual(r["x"][0], 1.0, places=5)
 
 
 class TestesConferencia(unittest.TestCase):

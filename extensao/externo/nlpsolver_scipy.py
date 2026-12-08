@@ -10,7 +10,7 @@ A extensao abre este programa e conversa com ele por stdin/stdout, uma
 mensagem JSON por linha:
 
   programa -> LO   {"cmd":"ola","ok":true,"scipy":...}          (ao iniciar)
-  LO -> programa   {"cmd":"resolver","modelo":{...},"opcoes":{...}}
+  LO -> programa   {"cmd":"resolver","modelo":{...},"opcoes":{...},"planilha":{...}}
   programa -> LO   {"cmd":"aval","x":[...]}                     -> {"ok":true,"y":[...]}
   programa -> LO   {"cmd":"grad","x":[...],"h":[...]}           -> {"ok":true,"y":[...],"dy":[[...],...]}
   programa -> LO   {"cmd":"progresso","iter":k,"f":...,"x":[...]} -> {"ok":true,"parar":false}
@@ -26,6 +26,15 @@ Depois de uma pausa (o Parar da janela vira pausa, com Continuar), a
 resposta seguinte traz "pausado": segundos parados; o tempo maximo do solve
 desconta isso.
 
+"planilha" (opcional) traz as formulas e os valores das folhas no formato do
+Excel, as celulas variaveis e as de saida e os valores das saidas no ponto
+inicial (y0). O programa traduz as formulas para NumPy (tradutor.py), confere
+a traducao no ponto inicial e num ponto de teste (este pedido a planilha) e,
+se bater, resolve avaliando pela traducao: so o progresso passa pelo
+LibreOffice. Se algo nao puder ser traduzido, avalia pela planilha, como
+antes. O "fim" traz "traducao" (o que aconteceu) e "y" (as saidas na solucao,
+pela traducao, para a extensao comparar com a planilha).
+
 Logs vao para stderr (a extensao grava num arquivo).
 """
 
@@ -36,7 +45,9 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.7.0"
+VERSAO = "0.8.0"
+TOL_TRADUCAO = 1e-8          # diferenca relativa aceita entre a traducao e a planilha
+INTERVALO_PROGRESSO = 0.2    # com a traducao, o progresso vai ao LibreOffice no maximo a cada 0,2 s
 
 
 def log(*partes):
@@ -1297,6 +1308,145 @@ def limpar_limites(P, r, y_de, tol_viol, np, tol=1e-9):
 
 
 # ---------------------------------------------------------------------------
+# Avaliacao pela traducao das formulas (sem recalcular a planilha)
+# ---------------------------------------------------------------------------
+
+class PlanilhaTraduzida(Planilha):
+    """A mesma interface, avaliando pelo NumPy. So o progresso (e com ele o
+    pedido de parada e as pausas) vai ao LibreOffice."""
+
+    def __init__(self, base, tr):
+        Planilha.__init__(self, base.enviar, base.receber, base.np)
+        self.tr = tr
+        self.t_ini, self.t_pausa = base.t_ini, base.t_pausa
+        self.n_aval, self.n_pedidos = base.n_aval, base.n_pedidos
+        self.t_aval = 0.0
+        self._t_prog = -1.0
+
+    def _avaliar(self, X):
+        t = time.perf_counter()
+        Y = self.tr.avaliar(X)
+        self.t_aval += time.perf_counter() - t
+        self.n_aval += len(X)
+        return Y
+
+    def aval(self, x):
+        chave = x.tobytes()
+        if self._aval[0] != chave:
+            self._aval = (chave, self._avaliar(x[None, :])[0])
+        return self._aval[1]
+
+    def avals(self, X):
+        X = self.np.asarray(X, dtype=float)
+        Y = self._avaliar(X)
+        if len(X):
+            self._aval = (self.np.ascontiguousarray(X[-1]).tobytes(), Y[-1])
+        return list(Y)
+
+    def grad(self, x, h):
+        np = self.np
+        chave = x.tobytes() + h.tobytes()
+        if self._grad[0] == chave:
+            return self._grad[1], self._grad[2]
+        nz = np.nonzero(h)[0]
+        X = np.repeat(x[None, :], 1 + len(nz), axis=0)
+        X[1 + np.arange(len(nz)), nz] += h[nz]
+        Y = self._avaliar(X)
+        y = Y[0]
+        J = np.zeros((len(y), len(x)))
+        J[:, nz] = ((Y[1:] - y) / h[nz][:, None]).T
+        self._aval = (x.tobytes(), y)
+        self._grad = (chave, y, J)
+        return y, J
+
+    def progresso(self, **info):
+        agora = time.perf_counter()
+        if agora - self._t_prog < INTERVALO_PROGRESSO:
+            return
+        self._t_prog = agora
+        Planilha.progresso(self, **info)
+
+
+def _comparar(a, b):
+    """Maior diferenca relativa entre dois vetores e onde (NaN com NaN conta como igual)."""
+    pior, onde = 0.0, None
+    for i, (u, v) in enumerate(zip(a, b)):
+        u, v = float(u), float(v)
+        fu, fv = math.isfinite(u), math.isfinite(v)
+        if not fu and not fv:
+            continue
+        d = math.inf if fu != fv else abs(u - v) / max(1.0, abs(u), abs(v))
+        if d > pior:
+            pior, onde = d, i
+    return pior, onde
+
+
+def _ponto_teste(mod, np):
+    """Um ponto perto do inicial, dentro dos limites, com todas as variaveis mexidas."""
+    rng = np.random.default_rng(20240607)
+    x0 = np.array(mod["x0"], dtype=float)
+    lb, ub = np.array(mod["lb"], dtype=float), np.array(mod["ub"], dtype=float)
+    u = rng.random(len(x0)) - 0.5
+    finito = np.isfinite(lb) & np.isfinite(ub)
+    passo = np.where(finito, 0.3 * (ub - lb), 0.2 * np.maximum(1.0, np.abs(x0)))
+    x = np.clip(np.clip(x0, lb, ub) + u * passo, lb, ub)
+    idx = sorted(mod.get("inteiras") or [])
+    if idx:
+        x[idx] = np.clip(np.round(x[idx]), np.ceil(lb[idx]), np.floor(ub[idx]))
+    return x
+
+
+def traduzir(d, mod, plan, np):
+    """Traduz as formulas e confere com a planilha. Devolve (planilha a usar, info)."""
+    info = {"modo": "planilha"}
+    t0 = time.perf_counter()
+    try:
+        import tradutor as T
+        T.usar_dialeto("libreoffice")
+        nomes_y = mod.get("nomes_y") or []
+
+        def nome(i):
+            return nomes_y[i] if i is not None and i < len(nomes_y) else "y%s" % i
+
+        tr = T.Modelo(T.Folhas(d["folhas"], d.get("definidos")), d["variaveis"], d["saidas"], d["folha"])
+        info.update(traduzidas=tr.n_traduzidas, constantes=tr.n_constantes, grupos=tr.n_grupos,
+                    agrupadas=tr.n_agrupadas, aviso_grupos=tr.aviso_grupos,
+                    grupos_recusados=tr.grupos_recusados[:5], t_traduzir=time.perf_counter() - t0)
+        x0 = np.array(mod["x0"], dtype=float)
+        y = tr.avaliar(x0[None, :])[0]
+        dif, i = _comparar(y, d["y0"])
+        if dif > TOL_TRADUCAO:
+            raise T.NaoSuportado("no ponto inicial, a tradução de %s deu %r e a planilha tem %r"
+                                 % (nome(i), float(y[i]), d["y0"][i]))
+        info["dif_x0"] = dif
+        x1 = _ponto_teste(mod, np)
+        t1 = time.perf_counter()
+        y1_planilha = plan.aval(x1)
+        info["t_ponto_teste"] = time.perf_counter() - t1
+        y1 = tr.avaliar(x1[None, :])[0]
+        dif, i = _comparar(y1, y1_planilha)
+        if dif > TOL_TRADUCAO:
+            raise T.NaoSuportado("no ponto de teste, a tradução de %s deu %r e a planilha %r"
+                                 % (nome(i), float(y1[i]), float(y1_planilha[i])))
+        info["dif_x1"] = dif
+        info["modo"] = "traduzido"
+        info["t_preparar"] = time.perf_counter() - t0
+        return PlanilhaTraduzida(plan, tr), info
+    except Parada:
+        raise
+    except ErroPlanilha as e:
+        info["motivo"] = "a planilha deu erro no ponto de teste (%s)" % e
+    except Exception as e:
+        if type(e).__name__ == "NaoSuportado":
+            info["motivo"] = str(e)
+        else:   # erro do tradutor: avalia pela planilha
+            log(traceback.format_exc())
+            info["motivo"] = "erro no tradutor (%s: %s)" % (type(e).__name__, e)
+    info["t_preparar"] = time.perf_counter() - t0
+    log("traducao: avaliando pela planilha (%s)" % info.get("motivo"))
+    return plan, info
+
+
 # Laco principal
 # ---------------------------------------------------------------------------
 
@@ -1345,8 +1495,16 @@ def main():
             continue
         plan = Planilha(enviar, receber, np)
         t0 = time.perf_counter()
+        info = None
         try:
+            if msg.get("planilha"):
+                plan, info = traduzir(msg["planilha"], msg["modelo"], plan, np)
+                log("traducao:", json.dumps(info, default=str))
             res = resolver(msg["modelo"], msg.get("opcoes") or {}, plan, np, scipy_opt)
+            if isinstance(plan, PlanilhaTraduzida):
+                info["t_aval"] = plan.t_aval
+                if res.get("x") is not None:
+                    res["y"] = [float(v) for v in plan.tr.avaliar(np.array(res["x"], dtype=float)[None, :])[0]]
         except Parada:
             res = {"status": "interrompido", "x": None, "mensagem": "interrompido pelo usuário"}
         except ErroPlanilha as e:
@@ -1354,6 +1512,8 @@ def main():
         except Exception:
             log(traceback.format_exc())
             res = {"status": "erro", "x": None, "mensagem": traceback.format_exc()}
+        if info is not None:
+            res["traducao"] = info
         res.update({"cmd": "fim", "avaliacoes": plan.n_aval, "pedidos": plan.n_pedidos,
                     "t_externo": time.perf_counter() - t0 - plan.t_pausa})
         if plan.t_pausa:

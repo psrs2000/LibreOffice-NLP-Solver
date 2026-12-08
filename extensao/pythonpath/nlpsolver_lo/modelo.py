@@ -99,7 +99,14 @@ class Celulas(object):
             for _ in range(nl):
                 bloco.append(tuple(float(v) for v in valores[i:i + nc]))
                 i += nc
-            a.setDataArray(tuple(bloco))
+            try:
+                a.setDataArray(tuple(bloco))
+            except Exception:
+                # o LibreOffice recusa a escrita em bloco em documento aberto so
+                # para leitura (ex.: arquivo travado por outro programa)
+                for r, linha in enumerate(bloco):
+                    for c, v in enumerate(linha):
+                        a.getCellByPosition(c, r).setValue(v)
 
     def celula(self, k):
         if self._celulas is None:
