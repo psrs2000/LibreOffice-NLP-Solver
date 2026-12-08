@@ -23,8 +23,9 @@ linhas de texto.
 Desde a 0.8.0, a extensão também manda ao Python externo as fórmulas de que
 o modelo depende, e ele as traduz para NumPy. Conferida a tradução com a
 planilha, o externo resolve sem pedir pontos ao LibreOffice. Na carteira, no
-Windows, o GRG caiu de cerca de 60 s para **2,1 s**. No Linux, o Evolutivo
-caiu de 2 min 21 s para 8 s. Se alguma
+Windows, o GRG caiu de cerca de 60 s para **2,1 s** e o Evolutivo chegou ao
+mesmo ótimo em **5,1 s** (46 mil avaliações; pela planilha seriam uns 4
+minutos). Se alguma
 fórmula não puder ser traduzida, ou se a tradução não bater com a planilha,
 o solve avalia pela planilha, como antes.
 
