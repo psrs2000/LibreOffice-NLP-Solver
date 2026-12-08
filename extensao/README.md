@@ -468,6 +468,7 @@ várias vezes mais lento.
 | Carteira de 32 fundos, GRG, tradução × planilha | Linux, 0.8.0 | SLSQP com `asinh` | 4 | 141 + 3 × 142 | **1,0 s** × 1,2 s (leitura 0,27 s: 3.452 das 10.422 fórmulas) | 1,7406 nos dois |
 | Carteira de 32 fundos, máx. AS7, GRG, fórmulas traduzidas (arquivo `.ods`) | **Windows 11, 0.8.0**, pela janela | SLSQP com `asinh` | 6 | 206 pela tradução + 3 na planilha | **0,6 s** (ler 3.452 das 10.422 fórmulas: 0,19 s) | 1,5913 (o ótimo local de sempre) |
 | Carteira de 32 fundos, máx. AS7, **Multistart** (10 partidas), fórmulas traduzidas | **Windows 11, 0.8.0**, pela janela | SLSQP com `asinh` | 82 | 2.888 pela tradução + 3 na planilha | **0,7 s** (na 0.6.4, 10 partidas: 13 a 17 s) | **1,7406**, achado na partida 2 (nas outras 9, 1,5913) |
+| Carteira de 32 fundos, máx. AS7, **Multistart (50 partidas)**, fórmulas traduzidas | **Windows 11, 0.8.0**, pela janela | SLSQP com `asinh` | 344 | 12.150 pela tradução + 3 na planilha | **1,1 s** (na 0.6.4, 30 partidas: 30 a 42 s) | **1,7406**, achado na partida 3 (nas outras 49, 1,5913: o vale do melhor ótimo é pequeno, mas as regiões mais promissoras vão primeiro) |
 | Ração, LP, tradução × planilha | Linux, 0.8.0 | LP (HiGHS) | 7 | 13 + 3 × 14 | 0,07 s × 0,01 s (ler 0,03 s, traduzir e conferir 0,03 s): o único caso mais lento, por 0,06 s | 1,487816 |
 | Bateria de funções (planilha sintética, 174 fórmulas, 46 pontos) | Linux, LibreOffice 24.2 | tradutor × LibreOffice | — | — | — | **0 diferenças** (fora 12 que o LibreOffice 24.2 não calcula: `XLOOKUP` e `FLOOR` com fator 0) |
 
