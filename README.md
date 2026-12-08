@@ -22,8 +22,9 @@ linhas de texto.
 
 Desde a 0.8.0, a extensão também manda ao Python externo as fórmulas de que
 o modelo depende, e ele as traduz para NumPy. Conferida a tradução com a
-planilha, o externo resolve sem pedir pontos ao LibreOffice. Na carteira, o
-GRG caiu de 68 s para 5 s e o Evolutivo, de 2 min 21 s para 8 s. Se alguma
+planilha, o externo resolve sem pedir pontos ao LibreOffice. Na carteira, no
+Windows, o GRG caiu de cerca de 60 s para **2,1 s**. No Linux, o Evolutivo
+caiu de 2 min 21 s para 8 s. Se alguma
 fórmula não puder ser traduzida, ou se a tradução não bater com a planilha,
 o solve avalia pela planilha, como antes.
 
@@ -59,7 +60,7 @@ comando para instalar. Detalhes em [extensao/README.md](extensao/README.md).
 | 4 | pronta e testada no Windows (0.5.1) | Método Evolutivo (evolução diferencial, com inteiras e polimento pelo GRG), janela de Opções, pausa com **Continuar** depois do Parar, Continuar a partir do ponto achado, Python aberto com antecedência |
 | 4, ajustes | pronta (0.6.4), a testar no Windows | Evolutivo próprio com busca local pelo GRG quando empaca e restrições lineares cumpridas por conserto (resolve a carteira); partida suave do GRG (opção, desmarcada por padrão desde a 0.6.2); polimento do evolutivo sem a partida suave; opção "modelo de liga/desliga" do evolutivo (0.6.3); **Multistart do GRG** (opção, 0.6.4) |
 | 5, distribuição | pronta e testada no Windows (0.7.0) | Menu único **Ferramentas → Solver NLP...** (0.6.5); **instalação automática do Python com SciPy** no Windows, para quem não tem; licença MPL-2.0 |
-| 6, fórmulas traduzidas | pronta (0.8.0), a testar no Windows | O Python externo traduz as fórmulas do modelo para NumPy e resolve sem recalcular a planilha, depois de conferir a tradução com ela; o mesmo tradutor do Solver NLP do ONLYOFFICE |
+| 6, fórmulas traduzidas | pronta e testada no Windows (0.8.0) | O Python externo traduz as fórmulas do modelo para NumPy e resolve sem recalcular a planilha, depois de conferir a tradução com ela; o mesmo tradutor do Solver NLP do ONLYOFFICE |
 
 ## Estrutura do repositório
 
