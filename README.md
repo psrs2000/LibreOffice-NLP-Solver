@@ -3,16 +3,15 @@
 **O Solver do Excel que faltava no LibreOffice: linear, não linear (GRG) e
 evolutivo, rápido e compatível com os modelos feitos no Excel.**
 
-[![Versão](https://img.shields.io/github/v/release/psrs2000/LibreOffice-NLP-Solver?label=vers%C3%A3o)](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/psrs2000/LibreOffice-NLP-Solver/total?label=downloads)](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases)
+[![Versão 0.8.1](https://img.shields.io/badge/vers%C3%A3o-0.8.1-orange)](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/dist/solver-nlp.oxt)
 [![LibreOffice 7.0+](https://img.shields.io/badge/LibreOffice-7.0%2B-18A303?logo=libreoffice&logoColor=white)](https://www.libreoffice.org/)
 [![Licença MPL-2.0](https://img.shields.io/badge/licen%C3%A7a-MPL--2.0-blue)](LICENSE)
 
-### [⬇ Baixar o Solver NLP (solver-nlp.oxt)](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest/download/solver-nlp.oxt)
+### [⬇ Baixar o Solver NLP 0.8.1 (solver-nlp.oxt)](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/dist/solver-nlp.oxt)
 
 Testado no Windows e no Linux (no macOS também deve funcionar). É de graça
 e de código aberto.
-Também há uma [planilha de exemplo](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest/download/exemplo-solver-nlp.ods)
+Também há uma [planilha de exemplo](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/exemplos/exemplo-solver-nlp.ods)
 para experimentar.
 
 ![Janela do modelo do Solver NLP, ao lado de uma carteira de investimentos](docs/img/janela-modelo.png)
@@ -59,7 +58,7 @@ para experimentar.
 
 ## Como instalar
 
-1. Baixe o [`solver-nlp.oxt`](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest/download/solver-nlp.oxt).
+1. Baixe o [`solver-nlp.oxt`](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/dist/solver-nlp.oxt).
 2. No LibreOffice, abra **Ferramentas → Gerenciador de extensões →
    Adicionar** e escolha o arquivo baixado. Feche e abra o LibreOffice de
    novo.
@@ -81,7 +80,7 @@ Windows 11 e no 24.2 no Linux. A janela está em português.
 
 ## Experimente
 
-A [planilha de exemplo](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest/download/exemplo-solver-nlp.ods)
+A [planilha de exemplo](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/exemplos/exemplo-solver-nlp.ods)
 (também em [`exemplos/`](exemplos/)) tem dois modelos prontos, com dados
 inventados:
 
@@ -189,4 +188,4 @@ model's formulas to NumPy and checks them against the sheet, so a 195-variable
 nonlinear portfolio solves in about 2 s. The optimizer runs in a separate
 Python with SciPy; on Windows, the extension can install one by itself.
 The user interface is in Portuguese.
-[Download `solver-nlp.oxt`](https://github.com/psrs2000/LibreOffice-NLP-Solver/releases/latest/download/solver-nlp.oxt).
+[Download `solver-nlp.oxt`](https://github.com/psrs2000/LibreOffice-NLP-Solver/raw/HEAD/dist/solver-nlp.oxt).
