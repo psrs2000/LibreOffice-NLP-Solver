@@ -6,3 +6,6 @@ __pycache__/
 # planilhas de trabalho (os casos de referencia nao vao para o repositorio publico)
 *.xlsx
 *.ods
+
+# a planilha de exemplo (dados inventados) vai para o repositorio
+!exemplos/*.ods
