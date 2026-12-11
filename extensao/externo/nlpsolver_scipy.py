@@ -45,7 +45,7 @@ import sys
 import time
 import traceback
 
-VERSAO = "0.8.0"
+VERSAO = "0.8.1"
 TOL_TRADUCAO = 1e-8          # diferenca relativa aceita entre a traducao e a planilha
 INTERVALO_PROGRESSO = 0.2    # com a traducao, o progresso vai ao LibreOffice no maximo a cada 0,2 s
 
@@ -147,6 +147,8 @@ class Problema(object):
         self.obj = mod.get("obj")
         self.sentido = mod.get("sentido", "min")
         self.inteiras = list(mod.get("inteiras") or [])
+        # "todos diferentes": cada grupo fica com os inteiros de 1 a N (como no Excel)
+        self.diferentes = [[int(j) for j in g] for g in (mod.get("diferentes") or []) if len(g)]
         self.linear = bool(mod.get("linear"))
         self.motor = mod.get("motor")
         self.nomes_x = mod.get("nomes_x") or ["x%d" % j for j in range(n)]
@@ -268,6 +270,11 @@ def resolver_lp(P, plan, op, np, scipy_opt):
     plan.progresso(iter=0, texto="extraindo os coeficientes da planilha")
     y0, J = plan.grad(x0, h)
     P.checar_y(y0, x0)
+    for k in P.y_usados:
+        if not np.isfinite(J[k]).all():
+            raise ErroPlanilha("a célula %s deu erro (ou ficou sem número) quando as variáveis mudaram "
+                               "de valor. Confira as fórmulas (uma função que esta planilha não "
+                               "conhece dá erro) ou os limites das variáveis." % P.nomes_y[k])
     c0 = y0 - J @ x0
 
     # Confere a linearidade num ponto sorteado dentro dos limites.
@@ -303,6 +310,38 @@ def resolver_lp(P, plan, op, np, scipy_opt):
     if P.inteiras:
         integ = np.zeros(n)
         integ[P.inteiras] = 1
+    if P.diferentes:
+        # "Todos diferentes" como atribuicao: z[i, k] = 1 se a variavel i do
+        # grupo vale k (1..N); cada variavel um valor, cada valor uma variavel.
+        extra = sum(len(g) ** 2 for g in P.diferentes)
+        tot = n + extra
+        larg = lambda M: np.hstack([M, np.zeros((len(M), extra))]) if len(M) else np.zeros((0, tot))
+        Ai, Ae = larg(Ai), larg(Ae)
+        novas_A, novas_b = [], []
+        base = n
+        for g in P.diferentes:
+            N = len(g)
+            for i, j in enumerate(g):
+                linha = np.zeros(tot)  # x_j - soma_k k z[i, k] = 0
+                linha[j] = 1.0
+                linha[base + i * N: base + (i + 1) * N] = -np.arange(1, N + 1)
+                novas_A.append(linha)
+                novas_b.append(0.0)
+                linha = np.zeros(tot)  # soma_k z[i, k] = 1
+                linha[base + i * N: base + (i + 1) * N] = 1.0
+                novas_A.append(linha)
+                novas_b.append(-1.0)
+            for k in range(N):
+                linha = np.zeros(tot)  # soma_i z[i, k] = 1
+                linha[base + k: base + N * N: N] = 1.0
+                novas_A.append(linha)
+                novas_b.append(-1.0)
+            base += N * N
+        Ae = np.vstack([Ae, np.array(novas_A)])
+        be = np.concatenate([be, np.array(novas_b)])
+        c = np.concatenate([c, np.zeros(extra)])
+        limites = limites + [(0.0, 1.0)] * extra
+        integ = np.concatenate([integ if integ is not None else np.zeros(n), np.ones(extra)])
     plan.progresso(iter=1, texto="resolvendo o problema linear (HiGHS)")
     opcoes_highs = {}
     tempo_max = float(op.get("tempo_max", 0) or 0)
@@ -316,7 +355,7 @@ def resolver_lp(P, plan, op, np, scipy_opt):
     status = {0: "otimo", 1: "limite_iteracoes", 2: "inviavel", 3: "ilimitado"}.get(res.status, "falhou")
     x = None
     if res.x is not None:
-        x = np.clip(np.array(res.x, dtype=float), P.lb, P.ub)
+        x = np.clip(np.array(res.x, dtype=float)[:n], P.lb, P.ub)
         if P.inteiras:
             x[P.inteiras] = np.round(x[P.inteiras])
         x = x.tolist()
@@ -405,12 +444,13 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
             return s * dT(float(y[P.obj])) * J[P.obj]
 
         cons = []
-        if len(P.Ri):
-            cons.append({"type": "ineq", "fun": lambda x: k * P.residuos(x, y_de(x))[0],
-                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[0]})
-        if len(P.Re):
-            cons.append({"type": "eq", "fun": lambda x: k * P.residuos(x, y_de(x))[1],
-                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[1]})
+        fi, fe = filtro["i"], filtro["e"]
+        if len(P.Ri) and fi.any():
+            cons.append({"type": "ineq", "fun": lambda x: k * P.residuos(x, y_de(x))[0][fi],
+                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[0][fi]})
+        if len(P.Re) and fe.any():
+            cons.append({"type": "eq", "fun": lambda x: k * P.residuos(x, y_de(x))[1][fe],
+                         "jac": lambda x: k * P.jac_residuos(yJ(x)[1])[1][fe]})
         estado = {"k": 0, "x": x_ini.copy(), "melhor": None}
 
         def anotar(x, y):
@@ -458,6 +498,26 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
                 "viol": P.violacao(x, y), "rotulo": rotulo, "interrompido": interrompido,
                 "limite": estado.get("limite")}
 
+    # Restricoes que ficam de fora do SLSQP (as que nao dependem das variaveis)
+    filtro = {"i": np.ones(len(P.Ri), dtype=bool), "e": np.ones(len(P.Re), dtype=bool)}
+
+    def constantes():
+        """Restricoes com derivada zero no ponto inicial e num ponto sorteado
+        nos limites: nao dependem das variaveis (ex.: "B3 = 40000" com B3
+        fixo). Deixam a matriz do SLSQP singular."""
+        rng = np.random.default_rng(12345)
+        lo = np.where(np.isfinite(P.lb), P.lb, P.x0 - 1.0 - np.abs(P.x0))
+        hi = np.where(np.isfinite(P.ub), P.ub, P.x0 + 1.0 + np.abs(P.x0))
+        zi, ze = np.ones(len(P.Ri), dtype=bool), np.ones(len(P.Re), dtype=bool)
+        for x in (P.x0, lo + rng.random(P.n) * (hi - lo)):
+            try:
+                Ji, Je = P.jac_residuos(yJ(x)[1])
+            except ErroPlanilha:
+                continue
+            zi &= np.all(Ji == 0, axis=1)
+            ze &= np.all(Je == 0, axis=1)
+        return zi, ze
+
     x0 = P.x0
     f0 = P.objetivo(y_de(x0))
     if escala == "auto":
@@ -467,15 +527,37 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
     else:
         tentativas = [("nenhuma", "SLSQP")]
 
-    resultados = []
-    for transf, rotulo in tentativas:
-        r = rodar(x0, transf, rotulo)
-        resultados.append(r)
-        if r["interrompido"] or r["limite"] == "limite_tempo":
-            break
-        moveu = not np.allclose(r["x"], x0, rtol=0, atol=1e-10)
-        if r["ok"] and r["viol"] <= tol_viol and (moveu or P.sinal == 0.0):
-            break
+    def tentar():
+        out = []
+        for transf, rotulo in tentativas:
+            r = rodar(x0, transf, rotulo)
+            out.append(r)
+            if r["interrompido"] or r["limite"] == "limite_tempo":
+                break
+            moveu = not np.allclose(r["x"], x0, rtol=0, atol=1e-10)
+            if r["ok"] and r["viol"] <= tol_viol and (moveu or P.sinal == 0.0):
+                break
+        return out
+
+    resultados = tentar()
+    aviso = None
+    if not any(r["ok"] or r["interrompido"] for r in resultados) and \
+            any("Singular matrix" in str(r["mensagem"]) for r in resultados):
+        zi, ze = constantes()
+        if zi.any() or ze.any():
+            ri0, re0 = P.residuos(x0, y_de(x0))
+            ruins = [P.origem_i[i] for i in np.nonzero(zi & (ri0 < -tol_viol))[0]] + \
+                    [P.origem_e[i] for i in np.nonzero(ze & (np.abs(re0) > tol_viol))[0]]
+            if ruins:
+                return {"status": "inviavel", "x": P.x0.tolist(), "metodo": "SLSQP",
+                        "mensagem": "Não depende das variáveis e não é cumprida (nenhum valor das "
+                                    "variáveis resolve): %s." % "; ".join(ruins[:3])}
+            filtro["i"], filtro["e"] = ~zi, ~ze
+            deixadas = [P.origem_i[i] for i in np.nonzero(zi)[0]] + [P.origem_e[i] for i in np.nonzero(ze)[0]]
+            aviso = ("Ficou de fora do GRG (não depende das variáveis e já está cumprida): %s."
+                     % "; ".join(deixadas[:3]))
+            log(aviso)
+            resultados = tentar()
 
     def chave(r):  # viaveis primeiro (pelo melhor objetivo), depois a menor violacao
         if r["viol"] <= tol_viol:
@@ -486,9 +568,12 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
     status = "otimo" if melhor["ok"] else ("interrompido" if melhor["interrompido"] else (melhor["limite"] or "parou"))
     tentou = "; ".join("%s: %s (%d iter., objetivo %.10g)" % (r["rotulo"], "convergiu" if r["ok"] else r["mensagem"],
                                                              r["iteracoes"], r["f"]) for r in resultados)
-    return {"status": status, "x": melhor["x"].tolist(), "mensagem": melhor["mensagem"],
-            "metodo": melhor["rotulo"], "iteracoes": sum(r["iteracoes"] for r in resultados),
-            "objetivo_inicial": f0, "tentativas": tentou, "f": float(melhor["f"]), "viol": float(melhor["viol"])}
+    res = {"status": status, "x": melhor["x"].tolist(), "mensagem": melhor["mensagem"],
+           "metodo": melhor["rotulo"], "iteracoes": sum(r["iteracoes"] for r in resultados),
+           "objetivo_inicial": f0, "tentativas": tentou, "f": float(melhor["f"]), "viol": float(melhor["viol"])}
+    if aviso:
+        res["aviso"] = aviso
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -497,10 +582,155 @@ def resolver_slsqp(P, plan, op, np, scipy_opt):
 
 def resolver_grg(P, plan, op, np, scipy_opt):
     """GRG Nao Linear: com a opcao "multistart", de varios pontos; senao, do
-    ponto atual (como sempre)."""
-    if op.get("multistart") and not P.inteiras and int(op.get("partidas", 10) or 10) > 1:
+    ponto atual (como sempre). Com inteiras, como o Excel: se o modelo for
+    linear, o LP inteiro (HiGHS, exato e rapido); senao, branch and bound
+    sobre o GRG."""
+    if P.inteiras:
+        res = resolver_lp(P, plan, op, np, scipy_opt)
+        if res["status"] != "nao_linear":
+            res["aviso"] = ("O modelo tem variáveis inteiras e é linear: resolvi com o LP inteiro "
+                            "(branch and bound do HiGHS), que acha o ótimo exato.")
+            return res
+        log("GRG com inteiras: o modelo não é linear (%s); branch and bound sobre o GRG" % res["celula"])
+        return resolver_bb(P, plan, op, np, scipy_opt)
+    if op.get("multistart") and int(op.get("partidas", 10) or 10) > 1:
         return resolver_multistart(P, plan, op, np, scipy_opt)
     return resolver_slsqp(P, plan, op, np, scipy_opt)
+
+
+def resolver_bb(P, plan, op, np, scipy_opt):
+    """Branch and bound sobre o GRG (SLSQP), como o GRG do Excel com
+    inteiras: resolve o problema sem a exigencia de inteiro; se uma variavel
+    inteira sai fracionaria, divide em dois (x <= piso e x >= teto) e segue
+    em profundidade, descartando os ramos que nao podem ganhar do melhor
+    ponto inteiro ja achado. "Todos diferentes" com dois valores iguais
+    divide em xi <= xj - 1 e xi >= xj + 1. Num modelo nao convexo, como no
+    Excel, o resultado pode nao ser o otimo global."""
+    n = P.n
+    inteiras = np.zeros(n, dtype=bool)
+    inteiras[P.inteiras] = True
+    grupos = [np.array(g) for g in P.diferentes]
+    tol_viol = float(op.get("tol_restricoes", 1e-6))
+    tol_int = 1e-6
+    tempo_max = float(op.get("tempo_max", 0) or 0)
+    max_nos = int(op.get("max_nos", 0) or 0) or 20000
+    estado = {"nos": 0, "iter": 0, "inteiras": 0, "melhor": None, "x": None, "motivo": None}
+
+    def valor(r):
+        return P.sinal * r["f"] if P.sinal else 0.0
+
+    def relaxacao(lb, ub, extra, x_ini):
+        P2 = copy.copy(P)
+        P2.lb, P2.ub = lb, ub
+        P2.inteiras, P2.diferentes = [], []
+        if extra:
+            linhas = np.zeros((len(extra), n + P.m + 1))
+            for t, (coef, cte) in enumerate(extra):  # coef.x + cte >= 0
+                linhas[t, :n] = coef
+                linhas[t, n + P.m] = cte
+            P2.Ri = np.vstack([P.Ri, linhas])
+            P2.origem_i = list(P.origem_i) + ["ramificação do branch and bound"] * len(extra)
+        P2.x0 = np.clip(np.array(x_ini, dtype=float), lb, ub)
+        op2 = dict(op, _texto="branch and bound, %d nós: " % estado["nos"], escala_objetivo="asinh")
+        return resolver_slsqp(P2, plan, op2, np, scipy_opt)
+
+    def repetidos(x):
+        """Um par (i, j) de um grupo "todos diferentes" com o mesmo valor, ou None."""
+        for g in grupos:
+            vistos = {}
+            for j in g:
+                k = round(float(x[j]))
+                if k in vistos:
+                    return vistos[k], int(j)
+                vistos[k] = int(j)
+        return None
+
+    def anotar_inteiro(x):
+        """Ponto com as inteiras inteiras: arredonda, acerta as continuas com o
+        GRG (inteiras presas) e guarda se for viavel e melhor."""
+        xr = np.array(x, dtype=float)
+        xr[inteiras] = np.round(xr[inteiras])
+        cand = None
+        y = plan.aval(xr)
+        if all(np.isfinite(y[k]) for k in P.y_usados) and P.violacao(xr, y) <= tol_viol:
+            cand = {"x": xr, "f": P.objetivo(y)}
+        if cand is None or (~inteiras & (P.ub > P.lb)).any():
+            r = resolver_slsqp(_fixar_inteiras(P, xr, inteiras, np), plan,
+                               dict(op, _texto="branch and bound: "), np, scipy_opt)
+            estado["iter"] += r.get("iteracoes", 0)
+            if r.get("x") is not None and r.get("viol", math.inf) <= tol_viol:
+                if cand is None or valor(r) < (P.sinal * cand["f"] if P.sinal else 0.0):
+                    cand = {"x": np.array(r["x"], dtype=float), "f": r["f"]}
+        if cand is None:
+            return
+        estado["inteiras"] += 1
+        v = P.sinal * cand["f"] if P.sinal else 0.0
+        if estado["melhor"] is None or v < estado["melhor"]:
+            estado["melhor"], estado["x"] = v, cand["x"]
+            log("branch and bound: ponto inteiro com objetivo %r (nó %d)" % (cand["f"], estado["nos"]))
+
+    pilha = [(P.lb.copy(), P.ub.copy(), [], P.x0.copy())]
+    interrompido = False
+    while pilha:
+        if estado["melhor"] is not None and not P.sinal:
+            break  # sem objetivo: o primeiro ponto inteiro viavel basta
+        if estado["nos"] >= max_nos:
+            estado["motivo"] = "limite de %d nós" % max_nos
+            break
+        if tempo_max and plan.tempo() > tempo_max:
+            estado["motivo"] = "tempo máximo atingido"
+            break
+        lb, ub, extra, x_ini = pilha.pop()
+        estado["nos"] += 1
+        r = relaxacao(lb, ub, extra, x_ini)
+        estado["iter"] += r.get("iteracoes", 0)
+        if r["status"] == "interrompido":
+            interrompido = True
+            break
+        if r.get("x") is None or r.get("viol", math.inf) > tol_viol:
+            continue  # sem ponto viavel neste ramo
+        if estado["melhor"] is not None and valor(r) >= estado["melhor"] - 1e-9 * max(1.0, abs(estado["melhor"])):
+            continue  # este ramo nao ganha do melhor ponto inteiro
+        x = np.array(r["x"], dtype=float)
+        frac = np.abs(x - np.round(x))
+        frac[~inteiras] = 0.0
+        if frac.max() > tol_int:
+            j = int(np.argmax(np.where(frac > tol_int, 0.5 - np.abs(frac - 0.5), -1.0)))
+            piso, teto = math.floor(x[j]), math.ceil(x[j])
+            ub_a, lb_b = ub.copy(), lb.copy()
+            ub_a[j], lb_b[j] = piso, teto
+            filhos = [(lb, ub_a, extra, x), (lb_b, ub, extra, x)]
+            if x[j] - piso > 0.5:
+                filhos.reverse()  # o ramo mais perto do valor achado primeiro
+            pilha.extend(reversed(filhos))
+            continue
+        par = repetidos(x)
+        if par is not None:
+            i, j = par
+            coef = np.zeros(n)
+            coef[i], coef[j] = -1.0, 1.0
+            pilha.append((lb, ub, extra + [(-coef, -1.0)], x))  # xi - xj - 1 >= 0
+            pilha.append((lb, ub, extra + [(coef, -1.0)], x))   # xj - xi - 1 >= 0
+            continue
+        anotar_inteiro(x)
+
+    if estado["x"] is None:
+        status = "interrompido" if interrompido else ("limite_tempo" if estado["motivo"] == "tempo máximo atingido"
+                                                      else "inviavel")
+        return {"status": status, "x": None if interrompido else P.x0.tolist(), "metodo": "GRG + branch and bound",
+                "iteracoes": estado["iter"],
+                "mensagem": "Branch and bound: nenhum ponto com as variáveis inteiras cumpre as restrições "
+                            "(%d nós%s)." % (estado["nos"], ", " + estado["motivo"] if estado["motivo"] else "")}
+    completo = not pilha and not interrompido and not estado["motivo"]
+    status = "otimo" if completo or not P.sinal else (
+        "interrompido" if interrompido else ("limite_tempo" if estado["motivo"] == "tempo máximo atingido"
+                                             else "limite_iteracoes"))
+    return {"status": status, "x": estado["x"].tolist(), "metodo": "GRG + branch and bound",
+            "iteracoes": estado["iter"],
+            "mensagem": "Branch and bound: %d nós, %d pontos inteiros viáveis%s." % (
+                estado["nos"], estado["inteiras"], "" if completo else " (" + (estado["motivo"] or "parado") + ")"),
+            "tentativas": "branch and bound sobre o GRG: %d nós, %d pontos inteiros viáveis, melhor objetivo %r" % (
+                estado["nos"], estado["inteiras"], (P.sinal * estado["melhor"]) if P.sinal else None)}
 
 
 def _limites_implicitos(P, lin, np, voltas=3):
@@ -910,6 +1140,7 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
     if P.inteiras:
         inteiras[P.inteiras] = True
     lb_int, ub_int = np.ceil(P.lb), np.floor(P.ub)
+    grupos_dif = [np.array(g) for g in P.diferentes]
     rng = np.random.default_rng(semente if semente else None)
     # Busca local com o GRG durante a evolucao (so com "polir" e se houver
     # variavel continua para mexer).
@@ -982,6 +1213,9 @@ def resolver_evolutivo(P, plan, op, np, scipy_opt):
             X = reparar(X, conserto["voltas"])
             conserto["t"] += time.perf_counter() - t
             conserto["pontos"] += len(X)
+        for g in grupos_dif:
+            # "Todos diferentes": a ordem dos valores vira 1..N (uma permutacao)
+            X[:, g] = np.argsort(np.argsort(X[:, g], axis=1, kind="stable"), axis=1) + 1.0
         if inteiras.any():
             X[:, inteiras] = np.clip(np.round(X[:, inteiras]), lb_int[inteiras], ub_int[inteiras])
         return np.ascontiguousarray(X)

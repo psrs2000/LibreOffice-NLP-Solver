@@ -211,10 +211,41 @@ class TestesNaoLineares(unittest.TestCase):
         self.assertEqual(r["status"], "nao_linear", r)
 
     def test_inteiras_no_nao_linear(self):
-        F = lambda x: [x[0] ** 2]
-        mod = modelo(1, 1, [1], 0, "min", [], inteiras=[0])
+        # Branch and bound sobre o GRG: min (a-2,6)^2 + (b-1,4)^2 com a + b <= 3,5, inteiras -> (2, 1)
+        F = lambda x: [(x[0] - 2.6) ** 2 + (x[1] - 1.4) ** 2, x[0] + x[1]]
+        mod = modelo(2, 2, [0, 0], 0, "min", [("<=", ("y", 1), ("c", 3.5))], inteiras=[0, 1])
         r = resolver(mod, F)
-        self.assertEqual(r["status"], "erro")
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertEqual(r["x"], [2.0, 1.0])
+        self.assertIn("branch and bound", r["metodo"])
+
+    def test_inteiras_nao_convexo_no_grg(self):
+        # max a*b com a + 2b <= 10, inteiras: otimo 12 (6*2 ou 4*3)
+        F = lambda x: [x[0] * x[1], x[0] + 2 * x[1]]
+        mod = modelo(2, 2, [1, 1], 0, "max", [("<=", ("y", 1), ("c", 10))], inteiras=[0, 1])
+        r = resolver(mod, F)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertEqual(r["x"][0] * r["x"][1], 12.0, r)
+
+    def test_inteiras_em_modelo_linear_marcado_grg(self):
+        # Mochila marcada como GRG: o modelo e linear, entao vai para o LP inteiro
+        F = lambda x: [5 * x[0] + 4 * x[1] + 3 * x[2], 2 * x[0] + 3 * x[1] + x[2]]
+        mod = modelo(3, 2, [0, 0, 0], 0, "max", [("<=", ("y", 1), ("c", 5))], ub=[1, 1, 1],
+                     inteiras=[0, 1, 2])
+        r = resolver(mod, F)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertTrue(r["metodo"].startswith("LP"), r)
+        self.assertEqual(r["x"], [1.0, 1.0, 0.0])
+
+    def test_restricao_que_nao_depende_das_variaveis(self):
+        # "B3 = 40000" com B3 fixo deixava o SLSQP singular (como num exemplo do Excel)
+        F = lambda x: [40000.0 / (x[0] * x[1]), 40000.0]
+        mod = modelo(2, 2, [45, 70], 0, "valor", [("=", ("y", 1), ("c", 40000))], ub=[50, math.inf],
+                     alvo=12.0)
+        r = resolver(mod, F)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertIn("aviso", r)
+        self.assertAlmostEqual(40000.0 / (r["x"][0] * r["x"][1]), 12.0, places=5)
 
     def test_erro_na_celula(self):
         F = lambda x: [float("nan")]
@@ -304,6 +335,44 @@ class TestesParar(unittest.TestCase):
             self.assertLess(time.perf_counter() - t, 5)
         finally:
             canal.matar()
+
+
+def quadrado_magico(x):
+    q = [x[0:3], x[3:6], x[6:9]]
+    return ([sum(l) for l in q] + [q[0][j] + q[1][j] + q[2][j] for j in range(3)]
+            + [q[0][0] + q[1][1] + q[2][2], q[0][2] + q[1][1] + q[2][0]])
+
+
+class TestesTodosDiferentes(unittest.TestCase):
+    """Restricao "todos diferentes" (dif) do Excel: as N celulas ficam com
+    1..N. O leitor do modelo da limites 1..N, inteiras e o grupo."""
+
+    def mod_dif(self, n, m, x0, obj, sentido, linhas, linear=False):
+        mod = modelo(n, m, x0, obj, sentido, linhas, lb=[1] * n, ub=[n] * n, inteiras=range(n), linear=linear)
+        mod["diferentes"] = [list(range(n))]
+        return mod
+
+    def test_quadrado_magico_linear(self):
+        mod = self.mod_dif(9, 8, [1] * 9, None, "nenhum", [("=", ("y", k), ("c", 15)) for k in range(8)])
+        r = resolver(mod, quadrado_magico)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertEqual(sorted(r["x"]), [float(v) for v in range(1, 10)])
+        self.assertEqual(quadrado_magico(r["x"]), [15.0] * 8)
+
+    def test_nao_linear_no_grg(self):
+        # min soma (x - alvo)^2 com x uma permutacao de 1..3 -> (3, 1, 2)
+        alvo = [2.9, 1.2, 2.1]
+        F = lambda x: [sum((a - b) ** 2 for a, b in zip(x, alvo))]
+        r = resolver(self.mod_dif(3, 1, [1, 1, 1], 0, "min", []), F)
+        self.assertEqual(r["status"], "otimo", r)
+        self.assertEqual(r["x"], [3.0, 1.0, 2.0])
+
+    def test_no_evolutivo(self):
+        alvo = [3.8, 1.1, 2.2, 3.1]
+        F = lambda x: [sum((a - b) ** 2 for a, b in zip(x, alvo))]
+        r = resolver(self.mod_dif(4, 1, [1, 2, 3, 4], 0, "min", []), F,
+                     {"metodo": "evolutivo", "semente": 7, "populacao": 20, "tempo_sem_melhora": 1.0})
+        self.assertEqual(r["x"], [4.0, 1.0, 2.0, 3.0], r)
 
 
 class TestesEvolutivo(unittest.TestCase):

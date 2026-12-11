@@ -76,8 +76,9 @@ voltar ao seu, apague a pasta `%LOCALAPPDATA%\NLPSolver`.
 * **Células variáveis**: as células que o solver pode mudar (várias áreas
   separadas por `;`).
 * **Restrições**: a lista do modelo. Para incluir uma, preencha **Células**,
-  **Relação** (`<=`, `=`, `>=`, inteiro, binário) e **Valor** (um número
-  ou células) e clique em **Adicionar**. Clicar numa linha da lista põe essa
+  **Relação** (`<=`, `=`, `>=`, inteiro, binário, todos diferentes) e
+  **Valor** (um número, células ou um nome definido) e clique em
+  **Adicionar**. Clicar numa linha da lista põe essa
   restrição nos campos, para **Alterar** ou **Excluir**.
 * **Tornar não negativas as variáveis sem limite inferior**: como no Excel.
 * **Método**: GRG Não Linear (SLSQP), LP Simplex (HiGHS) ou Evolutivo
@@ -191,6 +192,22 @@ python.org e do Anaconda/Miniconda.
   com o HiGHS (`scipy.optimize.linprog`), aceitando variáveis inteiras e
   binárias. Se o modelo se diz linear mas não é, cai no método não linear e
   avisa.
+* **Inteiras no GRG** (desde a 0.8.1): como o GRG do Excel, que faz branch
+  and bound. Se o modelo for linear (conferido como no LP), vai para o LP
+  inteiro do HiGHS, que acha o ótimo exato; senão, branch and bound sobre o
+  SLSQP: resolve sem exigir inteiros, divide na variável mais fracionária
+  (x <= piso e x >= teto), segue em profundidade e descarta os ramos que não
+  ganham do melhor ponto inteiro. Num modelo não convexo, como no Excel, o
+  resultado pode não ser o ótimo global.
+* **Todos diferentes** (desde a 0.8.1): como no Excel, as N células ficam
+  com os inteiros de 1 a N, cada um numa célula. No LP vira uma atribuição
+  (variáveis 0/1 auxiliares); no branch and bound do GRG, dois valores
+  iguais dividem em xi <= xj - 1 e xi >= xj + 1; no Evolutivo, cada ponto é
+  consertado pela ordem dos valores (vira uma permutação).
+* **Restrição que não depende das variáveis** (como "B3 = 40000" com B3
+  fixo): deixava a matriz do SLSQP singular. Desde a 0.8.1, se isso
+  acontece, ela sai do GRG (com aviso) quando já está cumprida; se não está,
+  o relatório diz que nenhum valor das variáveis resolve.
 * **Modelo não linear**: SLSQP (`scipy.optimize.minimize`) com o gradiente
   por diferença finita calculado na planilha, mudando uma variável por vez
   (passo relativo 1e-6). Primeiro tenta com o objetivo em `asinh`, que
@@ -302,7 +319,19 @@ python.org e do Anaconda/Miniconda.
   gráficos e a lista de nomes travados; o relatório mostra o tempo e
   quantos nomes mudaram.
 
-Ainda não tem: "todos diferentes".
+* **Nomes definidos no modelo** (desde a 0.8.1): os modelos do Excel que usam
+  nomes ("Capacidade" ou "Folha1!Capacidade" no lugar de células, inclusive
+  um nome que guarda um número) são lidos como as células do nome.
+* **Recálculo no início** (desde a 0.8.1): um `.xlsx` abre com os valores que
+  o Excel salvou, e o LibreOffice só recalcula uma célula quando algo muda.
+  Algumas funções dão um pouco diferente no LibreOffice (DURATION, por
+  exemplo, +0,0005 ano), e o ponto de partida ficava com o valor do Excel
+  enquanto o resto do solve via o do LibreOffice. Agora a planilha é
+  recalculada inteira uma vez antes do solve (0,01 a 0,02 s na carteira e na
+  carteira de 32 fundos).
+
+Funções de suplementos do Excel (como QUADPRODUCT, de um suplemento da
+Frontline) não existem no LibreOffice: a célula dá erro e o relatório diz qual.
 
 ## Estrutura
 
@@ -386,9 +415,12 @@ várias vezes mais lento.
   iterações, no meio do gradiente, no linear, por tempo máximo e com o
   externo mudo; a pausa fora do tempo máximo; e o Evolutivo: função com
   degraus, inteiras num modelo não linear, igualdade com polimento, falta
-  de limites, Parar; o Multistart; e a tradução das fórmulas: resolve pela
-  tradução, tradução que não bate e fórmula não lida voltam à planilha).
-  36 testes.
+  de limites, Parar; o Multistart; a tradução das fórmulas: resolve pela
+  tradução, tradução que não bate e fórmula não lida voltam à planilha;
+  inteiras no GRG (branch and bound, não convexo, modelo linear marcado
+  como GRG), restrição que não depende das variáveis; e "todos
+  diferentes": quadrado mágico no LP, não linear no GRG e no Evolutivo).
+  42 testes.
 * `python testes/test_instalador.py`: a instalação automática do Python,
   sem internet (um servidor HTTP local serve pacotes falsos): baixar,
   assinatura errada, arquivo cortado, servidor fora do ar, cancelar,
@@ -471,6 +503,9 @@ várias vezes mais lento.
 | Carteira de 32 fundos, máx. AS7, **Multistart (50 partidas)**, fórmulas traduzidas | **Windows 11, 0.8.0**, pela janela | SLSQP com `asinh` | 344 | 12.150 pela tradução + 3 na planilha | **1,1 s** (na 0.6.4, 30 partidas: 30 a 42 s) | **1,7406**, achado na partida 3 (nas outras 49, 1,5913: o vale do melhor ótimo é pequeno, mas as regiões mais promissoras vão primeiro) |
 | Ração, LP, tradução × planilha | Linux, 0.8.0 | LP (HiGHS) | 7 | 13 + 3 × 14 | 0,07 s × 0,01 s (ler 0,03 s, traduzir e conferir 0,03 s): o único caso mais lento, por 0,06 s | 1,487816 |
 | Bateria de funções (planilha sintética, 174 fórmulas, 46 pontos) | Linux, LibreOffice 24.2 | tradutor × LibreOffice | — | — | — | **0 diferenças** (fora 12 que o LibreOffice 24.2 não calcula: `XLOOKUP` e `FLOOR` com fator 0) |
+| Exemplos públicos de Solver da Frontline (6 pastas: distribuição, finanças, investimentos, produção, compras e escalas; 41 modelos, cada aba com o seu) | Linux, 0.8.0 × **0.8.1**, linha de comando | LP (HiGHS), SLSQP, GRG + branch and bound | — | — | 0,05 a 0,5 s cada | 0.8.0: **15** de 41 (25 paravam nos nomes definidos no lado direito das restrições, 2 deles com inteiras no GRG; o da QUADPRODUCT dava erro interno em vez de dizer qual célula). 0.8.1: **40** de 41, todos pelas fórmulas traduzidas; os 32 lineares dão o mesmo ótimo que o lp_solve do próprio LibreOffice; o de estoque com inteiras dá 3203,25, o melhor de 390.625 pontos inteiros em volta. Fica de fora o que usa QUADPRODUCT (suplemento da Frontline) |
+| Pasta de exemplos com 3 abas (valor desejado, quadrado mágico com "todos diferentes", transporte com nomes) | Linux, 0.8.0 × **0.8.1** | SLSQP; LP inteiro; LP | — | — | 0,04 a 0,1 s | 0.8.0: 1 de 3 (e o GRG parava com "Singular matrix"). 0.8.1: **3 de 3**; o quadrado mágico sai 8 3 4 / 1 5 9 / 6 7 2 |
+| Carteira (GRG e Evolutivo), carteira de 32 fundos (GRG, Multistart e Evolutivo) e ração | Linux, 0.8.0 × **0.8.1**, intercalados, 2 vezes | — | — | — | o mesmo tempo (diferenças de ±0,3 s, para os dois lados) | os mesmos resultados |
 
 No Windows, a extensão achou sozinha o Python 3.13 com SciPy 1.15 (pelo
 `py -3`) e reaproveitou o processo externo num segundo solve. A cópia `.ods`

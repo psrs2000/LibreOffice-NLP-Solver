@@ -62,6 +62,7 @@ comando para instalar. Detalhes em [extensao/README.md](extensao/README.md).
 | 4, ajustes | pronta (0.6.4), a testar no Windows | Evolutivo próprio com busca local pelo GRG quando empaca e restrições lineares cumpridas por conserto (resolve a carteira); partida suave do GRG (opção, desmarcada por padrão desde a 0.6.2); polimento do evolutivo sem a partida suave; opção "modelo de liga/desliga" do evolutivo (0.6.3); **Multistart do GRG** (opção, 0.6.4) |
 | 5, distribuição | pronta e testada no Windows (0.7.0) | Menu único **Ferramentas → Solver NLP...** (0.6.5); **instalação automática do Python com SciPy** no Windows, para quem não tem; licença MPL-2.0 |
 | 6, fórmulas traduzidas | pronta e testada no Windows (0.8.0) | O Python externo traduz as fórmulas do modelo para NumPy e resolve sem recalcular a planilha, depois de conferir a tradução com ela; o mesmo tradutor do Solver NLP do ONLYOFFICE |
+| 6, modelos do Excel | pronta (0.8.1), a testar no Windows | Nomes definidos nas restrições, **inteiras no GRG** (LP inteiro se o modelo for linear; senão branch and bound sobre o GRG), **"todos diferentes"**, restrição que não depende das variáveis, recálculo da planilha antes do solve: 40 de 41 exemplos públicos da Frontline resolvem (antes, 15) |
 
 ## Estrutura do repositório
 

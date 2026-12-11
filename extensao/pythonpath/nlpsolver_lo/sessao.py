@@ -208,6 +208,14 @@ def conferir(m, x, y, tol=1e-6):
             anotar((x[j] - m.ub[j]) / max(1.0, abs(m.ub[j])), "limite superior de %s" % m.nomes_x[j])
     for j in m.inteiras:
         anotar(abs(x[j] - round(x[j])), "%s deveria ser inteiro" % m.nomes_x[j])
+    for grupo in getattr(m, "diferentes", []):
+        vistos = {}
+        for j in grupo:
+            k = round(x[j])
+            if k in vistos:
+                anotar(1.0, "todos diferentes: %s e %s valem %g" % (m.nomes_x[vistos[k]], m.nomes_x[j], k))
+                break
+            vistos[k] = j
     return pior, onde, pior <= tol
 
 

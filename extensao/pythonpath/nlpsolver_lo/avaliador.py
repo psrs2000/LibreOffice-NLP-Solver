@@ -82,6 +82,14 @@ class Avaliador(object):
             self._modificado_original = original[1]
             self._vazias = list(original[2])
         doc.enableAutomaticCalculation(True)
+        # Um .xlsx abre com os valores que o Excel salvou; o LibreOffice so
+        # recalcula a celula quando algo muda, e algumas funcoes (DURATION)
+        # dao um pouco diferente aqui. Recalcular tudo uma vez (centesimos de
+        # segundo) deixa o ponto de partida igual ao que o solve vai ver.
+        try:
+            doc.calculateAll()
+        except Exception:
+            pass
         doc.lockControllers()
         doc.addActionLock()
         self._graficos = travar_graficos(doc)

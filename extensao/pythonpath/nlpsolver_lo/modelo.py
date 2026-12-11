@@ -185,7 +185,38 @@ def _area_por_texto(doc, texto, folha_padrao):
         return None
 
 
-def _resolver_celulas(doc, nomeado, folha_padrao):
+_RE_NOME = re.compile(r"^[A-Za-z_\\][\w.\\?]*$", re.U)
+
+
+def _nome_definido(doc, texto, folha_padrao):
+    """O nome definido citado no texto ("Capacidade", "Folha.Nome" ou
+    "Folha!Nome"): (o nome, a folha em que vale) ou None. Sem folha, vale
+    primeiro o nome da folha do modelo e depois o da pasta (como no Excel)."""
+    s = texto.strip()
+    if s.startswith("="):
+        s = s[1:].strip()
+    try:
+        m = _RE_FOLHA.match(s)
+        if m:
+            nome_folha = m.group(1).replace("''", "'") if m.group(1) else m.group(2)
+            if doc.Sheets.hasByName(nome_folha):
+                folha = doc.Sheets.getByName(nome_folha)
+                nome = m.group(3)
+                if _RE_NOME.match(nome) and folha.NamedRanges.hasByName(nome):
+                    return folha.NamedRanges.getByName(nome), folha
+                return None
+        if not _RE_NOME.match(s):
+            return None
+        if folha_padrao.NamedRanges.hasByName(s):
+            return folha_padrao.NamedRanges.getByName(s), folha_padrao
+        if doc.NamedRanges.hasByName(s):
+            return doc.NamedRanges.getByName(s), folha_padrao
+    except Exception:
+        pass
+    return None
+
+
+def _resolver_celulas(doc, nomeado, folha_padrao, _fundo=0):
     if nomeado is None:
         return None
     try:
@@ -197,9 +228,16 @@ def _resolver_celulas(doc, nomeado, folha_padrao):
     areas = []
     for parte in _separar_referencias(nomeado.getContent()):
         a = _area_por_texto(doc, parte, folha_padrao)
-        if a is None:
+        if a is not None:
+            areas.append(a)
+            continue
+        # Um nome definido: o Excel grava assim quando o modelo usa nomes
+        # (solver_rhs1 = "Capacidade" ou "Folha1.Capacidade").
+        achado = _nome_definido(doc, parte, folha_padrao) if _fundo < 10 else None
+        sub = _resolver_celulas(doc, achado[0], achado[1], _fundo + 1) if achado else None
+        if sub is None:
             return None
-        areas.append(a)
+        areas.extend(sub.areas)
     return Celulas(areas) if areas else None
 
 
@@ -259,6 +297,8 @@ class Modelo(object):
             L.append("  %2d) %s" % (r.indice, r.descricao()))
         if self.inteiras:
             L.append("Variáveis inteiras: %d" % len(self.inteiras))
+        if getattr(self, "diferentes", None):
+            L.append("Grupos 'todos diferentes': %d" % len(self.diferentes))
         L.append("Células lidas por avaliação: %d; linhas de restrição: %d" % (self.m, len(self.linhas)))
         return L
 
@@ -270,6 +310,7 @@ class Modelo(object):
             "obj": self.obj_indice, "sentido": self.sentido, "alvo": self.valor_alvo,
             "linhas": [{"rel": l["rel"], "a": l["a"], "b": l["b"]} for l in self.linhas],
             "inteiras": sorted(self.inteiras),
+            "diferentes": [list(g) for g in getattr(self, "diferentes", [])],
             "linear": self.linear, "motor": self.motor,
             "nomes_x": self.nomes_x, "nomes_y": self.nomes_y,
             "origem_linhas": [l["origem"] for l in self.linhas],
@@ -365,6 +406,11 @@ def ler_modelo(doc):
             rhs_cel = _resolver_celulas(doc, rhs_nome, folha)
             if rhs_cel is None:
                 rhs_const = _numero(rhs_txt)
+                if rhs_const is None and rhs_txt:
+                    # Um nome definido que guarda um número (Limite = 100)
+                    achado = _nome_definido(doc, rhs_txt, folha)
+                    if achado is not None:
+                        rhs_const = _numero(achado[0].getContent())
                 if rhs_const is None:
                     raise ErroModelo("Restrição %d: lado direito não suportado (%r). Use um número "
                                      "ou uma referência a células." % (i, rhs_txt))
@@ -403,6 +449,7 @@ def _montar(m):
     ub = [math.inf] * n
     lb_explicito = [False] * n
     inteiras = set()
+    diferentes = []
 
     saidas, deslocamento = [], {}
 
@@ -465,7 +512,21 @@ def _montar(m):
             r.e_limite = True
             continue
         if r.rel == 6:
-            raise ErroModelo("Restrição %d: 'todos diferentes' ainda não é suportada." % r.indice)
+            # Como no Excel: as N celulas ficam com os inteiros de 1 a N, cada
+            # um numa celula (uma permutacao).
+            coords = r.lhs.coordenadas()
+            if not all(c in pos_x for c in coords):
+                raise ErroModelo("Restrição %d: 'todos diferentes' só vale para células variáveis."
+                                 % r.indice)
+            grupo = [pos_x[c] for c in coords]
+            for j in grupo:
+                inteiras.add(j)
+                lb[j] = max(lb[j], 1.0) if lb_explicito[j] else 1.0
+                lb_explicito[j] = True
+                ub[j] = min(ub[j], float(len(grupo)))
+            diferentes.append(grupo)
+            r.e_limite = True
+            continue
         a = fontes_lhs(r.lhs)
         b = fontes_rhs(r, len(a))
         if all(f[0] == "x" for f in a) and all(f[0] == "c" for f in b):
@@ -492,6 +553,7 @@ def _montar(m):
                              % (m.nomes_x[j], lb[j], ub[j]))
 
     m.lb, m.ub, m.inteiras = lb, ub, inteiras
+    m.diferentes = diferentes
     m.saidas = saidas
     m.m = sum(c.n for c in saidas)
     m.linhas = linhas
@@ -612,16 +674,24 @@ def _normalizar_ref(doc, texto, folha, uma_celula=False):
     partes = _separar_referencias(texto)
     if not partes:
         raise ErroModelo("vazio")
-    areas = []
+    areas, textos = [], []
     for p in partes:
         a = _area_por_texto(doc, p, folha)
-        if a is None:
+        if a is not None:
+            areas.append(a)
+            textos.append(a.AbsoluteName)
+            continue
+        # Um nome definido (como os modelos do Excel que usam nomes): fica o nome.
+        achado = _nome_definido(doc, p, folha)
+        sub = _resolver_celulas(doc, achado[0], achado[1]) if achado else None
+        if sub is None:
             raise ErroModelo("não entendi a referência %r" % p)
-        areas.append(a)
+        areas.extend(sub.areas)
+        textos.append(p.strip().lstrip("=").strip())
     cel = Celulas(areas)
     if uma_celula and cel.n != 1:
         raise ErroModelo("deve ser uma célula só (%s tem %d)" % (cel.nome, cel.n))
-    return "~".join(a.AbsoluteName for a in areas), cel
+    return "~".join(textos), cel
 
 
 def descrever_restricao(lhs, rel, rhs):
